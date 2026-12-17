@@ -60,7 +60,9 @@ void lcd_init() {
   Serial.println(F("[LCD] Initialised"));
 }
 
-void lcd_show_medicine_due(const char* name, const char* time) {
+void lcd_show_medicine_due(int tube, const char* name, const char* time) {
+  char line1[17] = {};
+  snprintf(line1, sizeof(line1), "Tube %d Dispensing", tube);
   char line2[17] = {};
   // Truncate name to fit with time on 16 chars
   int timeLen = strlen(time);
@@ -68,17 +70,26 @@ void lcd_show_medicine_due(const char* name, const char* time) {
   char truncName[17] = {};
   strncpy(truncName, name, min((int)strlen(name), nameMax));
   snprintf(line2, sizeof(line2), "%-*s %s", nameMax, truncName, time);
-  lcd_write("  TAKE MEDICINE ", line2);
+  lcd_write(line1, line2);
 }
 
-void lcd_show_taken() {
-  lcd_write("Dose Dispensed! ", "   Thank you :) ");
+void lcd_show_ready(int tube) {
+  char line1[17] = {};
+  snprintf(line1, sizeof(line1), "Tube %d: Ready!  ", tube);
+  lcd_write(line1, "Pull the drawer ");
 }
 
-void lcd_show_missed(const char* name) {
-  char line2[17] = {};
+void lcd_show_taken(int tube) {
+  char line1[17] = {};
+  snprintf(line1, sizeof(line1), "Tube %d Collected", tube);
+  lcd_write(line1, "   Thank you :) ");
+}
+
+void lcd_show_missed(int tube, const char* name) {
+  char line1[17] = {}, line2[17] = {};
+  snprintf(line1, sizeof(line1), "Tube %d: Missed  ", tube);
   snprintf(line2, sizeof(line2), "%-16s", name);
-  lcd_write("   DOSE MISSED  ", line2);
+  lcd_write(line1, line2);
 }
 
 void lcd_show_idle(const char* timeStr, const char* dateStr) {
@@ -94,7 +105,7 @@ void lcd_show_idle(const char* timeStr, const char* dateStr) {
 
 void lcd_show_low_stock(int compartment, int remaining) {
   char line2[17] = {};
-  snprintf(line2, sizeof(line2), "Comp%d: %d left   ", compartment, remaining);
+  snprintf(line2, sizeof(line2), "Tube %d: %d left  ", compartment, remaining);
   lcd_write("  LOW STOCK!    ", line2);
 }
 

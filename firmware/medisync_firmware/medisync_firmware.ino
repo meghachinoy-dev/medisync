@@ -1,7 +1,12 @@
 /*
  * MediSync IoT — Smart Medicine Dispenser Firmware
  * NodeMCU ESP8266 | DS3231 RTC | 6x SG90 Servo | 16x2 I2C LCD
- * ICSE 10th Grade Project — v2.1.4
+ * ICSE 10th Grade Project — v3.0.0
+ *
+ * Mechanism: capsule dispensing assembly ED-CDA-01 (see ../../cad/).
+ * Six identical tubes, one medicine each (up to 6 medicines), each over a two-pocket nylon disc on an SG90. One move
+ * of a disc to its other side drops exactly one capsule into the tray and
+ * pull-out drawer. A front-panel IR sensor sees the user collect it.
  *
  * Pin mapping: see config.h
  * Libraries:   see ../libraries_required.txt
@@ -15,6 +20,8 @@
 #include "lcd_display.h"
 #include "sensor_handler.h"
 #include "ai_rules.h"
+#include "storage.h"
+#include "indicator.h"
 
 // ─── Global state ─────────────────────────────────────────────────────────────
 static ScheduleEntry schedule[MAX_SCHEDULE_ENTRIES];
@@ -28,6 +35,27 @@ static unsigned long lastPillCountWrite  = 0;
 static unsigned long lastDoseCheck       = 0;
 static unsigned long lastDispenseEpoch   = 0;
 static bool          firebaseReady       = false;   // set once Firebase is initialised
+
+// ─── Capsule waiting in the drawer ────────────────────────────────────────────
+// After a disc drops a capsule, the dose stays "pending" until the IR sensor
+// sees the user at the drawer (taken) or PICKUP_TIMEOUT_MS passes (missed).
+// The main loop keeps running meanwhile (WiFi, Firebase, schedule).
+// With IR_ENABLED 0 (no IR sensor) there is no waiting: the dose is logged as
+// taken right after the drop and the green LED blinks for DROP_SHOW_MS.
+struct PendingPickup {
+  bool          active;
+  int           tube;
+  char          medicineId[32];
+  char          medicineName[32];
+  char          scheduledTime[6];
+  unsigned long startedMs;
+  unsigned long lastRemindMs;
+  unsigned long lastSampleMs;
+};
+static PendingPickup pending = {};
+static bool          lastDoseMissed = false;   // red LED blinks until the next pickup
+static bool          dropShowing    = false;   // no IR: green LED blinking after a drop
+static unsigned long dropShownMs    = 0;
 
 // WiFi event handlers — keep these alive for the whole program so the ESP8266
 // keeps calling them. Used to print WHY the link drops (reason code) + IP events.
@@ -115,64 +143,129 @@ void loadSchedule() {
   Serial.println(scheduleCount);
 }
 
-// ─── Dispense logic: buzz, LCD, servo, IR confirm, log ───────────────────────
+// ─── Red LED: empty tube / no WiFi = on, last dose missed = blink ─────────────
+void updateRedLed() {
+  if (sensor_any_empty() || WiFi.status() != WL_CONNECTED) led_set_red(LED_ON);
+  else if (lastDoseMissed)                                 led_set_red(LED_BLINK);
+  else                                                     led_set_red(LED_OFF);
+}
+
+// ─── Finish the pending dose: log it, update LEDs/LCD, low-stock warning ──────
+void finishPickup(bool collected) {
+  if (!pending.active) return;
+  pending.active = false;
+  led_set_green(LED_OFF);
+
+  char nowStr[6];
+  rtc_get_time_str(nowStr, sizeof(nowStr));
+  int tube = pending.tube;
+  int remaining = sensor_get_count(tube);
+
+  if (collected) {
+    lastDoseMissed = false;
+    if (IR_ENABLED) {
+      lcd_show_taken(tube);
+      Serial.print(F("[Main] Capsule collected: "));
+    } else {
+      lcd_show_ready(tube);   // no IR: tell the user it's in the drawer
+      Serial.print(F("[Main] Capsule dropped (no IR sensor, logged as taken): "));
+    }
+    Serial.println(pending.medicineName);
+  } else {
+    lastDoseMissed = true;
+    lcd_show_missed(tube, pending.medicineName);
+    Serial.print(F("[Main] Capsule NOT collected in time: "));
+    Serial.println(pending.medicineName);
+  }
+
+  firebase_log_dose(tube, pending.medicineId, pending.scheduledTime,
+                    collected ? nowStr : pending.scheduledTime,
+                    collected ? "taken" : "missed",
+                    collected && IR_ENABLED, remaining);
+  firebase_write_compartment(tube, remaining, sensor_get_status(tube));
+  updateRedLed();
+  delay(2000);
+
+  if (remaining > 0 && remaining <= LOW_STOCK_THRESHOLD) {
+    lcd_show_low_stock(tube, remaining);
+    ai_buzz_alert(2);
+    delay(3000);
+  }
+}
+
+// ─── Dispense: buzz, LCD, turn the disc, then wait for pickup ────────────────
 void handleDispense(int idx) {
   ScheduleEntry& e = schedule[idx];
   e.fired = true;
 
+  // One capsule at a time in the drawer: a new dose closes out the old one.
+  if (pending.active) finishPickup(false);
+
   int totalBeeps = BUZZ_BEEPS + ai_rules_get_extra_beeps(e.medicineId, aiRules, aiRuleCount);
 
-  // Alert the user
-  lcd_show_medicine_due(e.medicineName, e.scheduledTime);
+  lcd_show_medicine_due(e.compartment, e.medicineName, e.scheduledTime);
   ai_buzz_alert(totalBeeps);
 
-  // Dispense
-  bool servoOk = servo_dispense(e.compartment);
-
-  // Check IR sensor for pill confirmation. Only IR_SENSOR_COMPARTMENT has a
-  // sensor wired on this build — elsewhere we trust the servo and record the
-  // dose as unconfirmed rather than falsely logging it as missed.
-  delay(300);   // Brief settle time for pill to fall
-  bool hasIR       = sensor_has_ir(e.compartment);
-  bool irConfirmed = hasIR && sensor_pill_detected(e.compartment);
-
-  const char* logStatus;
-  if (servoOk && (irConfirmed || !hasIR)) {
-    sensor_decrement_count(e.compartment);
-    lcd_show_taken();
-    logStatus = "taken";
-    lastDispenseEpoch = time(nullptr);
-    Serial.print(F("[Main] Dose dispensed: "));
-    Serial.print(e.medicineName);
-    Serial.println(hasIR ? F(" (IR confirmed)")
-                         : F(" (unconfirmed — no IR sensor on this compartment)"));
-  } else if (servoOk && hasIR && !irConfirmed) {
-    // Servo moved but IR didn't detect — compartment may be empty
-    logStatus = "missed";
-    lcd_show_missed(e.medicineName);
-    Serial.println(F("[Main] IR no pill — compartment may be empty"));
-  } else {
-    logStatus = "missed";
-    lcd_show_missed(e.medicineName);
+  if (sensor_get_count(e.compartment) == 0) {
+    // Count says empty, but it is only an estimate (the tube may have been
+    // refilled without telling the app), so still try once.
+    Serial.println(F("[Main] Tube count is 0 — trying anyway; refill it in the app"));
   }
 
-  // Push dose log to Firebase
-  firebase_log_dose(
-    e.compartment,
-    e.medicineId,
-    e.scheduledTime,
-    logStatus,
-    irConfirmed,
-    sensor_get_count(e.compartment)
-  );
+  if (!servo_dispense(e.compartment)) {
+    lastDoseMissed = true;
+    lcd_show_missed(e.compartment, e.medicineName);
+    firebase_log_dose(e.compartment, e.medicineId, e.scheduledTime, e.scheduledTime,
+                      "missed", false, sensor_get_count(e.compartment));
+    updateRedLed();
+    return;
+  }
 
-  // Low stock warning on LCD
-  int remaining = sensor_get_count(e.compartment);
-  if (remaining > 0 && remaining <= LOW_STOCK_THRESHOLD) {
-    delay(2000);
-    lcd_show_low_stock(e.compartment, remaining);
-    ai_buzz_alert(2);
-    delay(3000);
+  // The capsule has left the tube whether or not it gets collected.
+  sensor_decrement_count(e.compartment);
+  lastDispenseEpoch = time(nullptr);
+
+  pending.active = true;
+  pending.tube   = e.compartment;
+  strncpy(pending.medicineId,    e.medicineId,    sizeof(pending.medicineId) - 1);
+  strncpy(pending.medicineName,  e.medicineName,  sizeof(pending.medicineName) - 1);
+  strncpy(pending.scheduledTime, e.scheduledTime, sizeof(pending.scheduledTime) - 1);
+  pending.startedMs    = millis();
+  pending.lastRemindMs = pending.startedMs;
+  pending.lastSampleMs = 0;
+  if (!IR_ENABLED) {
+    // No IR sensor: the pickup can't be seen, so the dose counts as taken now.
+    finishPickup(true);
+    led_set_green(LED_BLINK);
+    dropShowing = true;
+    dropShownMs = millis();
+    return;
+  }
+
+  sensor_pickup_arm();
+
+  lcd_show_ready(e.compartment);
+  led_set_green(LED_BLINK);
+  updateRedLed();
+}
+
+// ─── While a capsule waits in the drawer: watch the IR, remind, time out ─────
+void servicePickup(unsigned long now) {
+  if (dropShowing && now - dropShownMs >= DROP_SHOW_MS) {
+    dropShowing = false;
+    led_set_green(LED_OFF);
+  }
+  if (!IR_ENABLED || !pending.active) return;
+
+  if (now - pending.lastSampleMs >= IR_SAMPLE_MS) {
+    pending.lastSampleMs = now;
+    if (sensor_pickup_poll()) { finishPickup(true); return; }
+  }
+  if (now - pending.startedMs >= PICKUP_TIMEOUT_MS) { finishPickup(false); return; }
+  if (now - pending.lastRemindMs >= PICKUP_REMIND_MS) {
+    pending.lastRemindMs = now;
+    ai_buzz_alert(1);
+    lcd_show_ready(pending.tube);
   }
 }
 
@@ -188,6 +281,22 @@ void writePillCounts() {
   for (int c = 1; c <= NUM_COMPARTMENTS; c++) {
     firebase_write_compartment(c, sensor_get_count(c), sensor_get_status(c));
   }
+}
+
+// ─── Refill command from the app (1–6 = one tube, 9 = all) ───────────────────
+void handleRefill(int which) {
+  for (int t = 1; t <= NUM_COMPARTMENTS; t++) {
+    if (which != 9 && which != t) continue;
+    sensor_refill(t);
+    firebase_write_compartment(t, sensor_get_count(t), sensor_get_status(t));
+    firebase_mark_refilled(t);
+  }
+  char l2[17];
+  if (which == 9) snprintf(l2, sizeof(l2), "All tubes: %d   ", DEFAULT_PILLS_MAX);
+  else            snprintf(l2, sizeof(l2), "Tube %d: %d caps", which, DEFAULT_PILLS_MAX);
+  lcd_show_message("Refilled        ", l2);
+  updateRedLed();
+  delay(2000);
 }
 
 // ─── Initialise Firebase once WiFi is up ──────────────────────────────────────
@@ -211,15 +320,24 @@ void ensureBackendReady() {
 
 // ─── Arduino setup ────────────────────────────────────────────────────────────
 void setup() {
+#if LED_GREEN_PIN == 3
+  // RX (GPIO3) drives the green LED, so the UART runs transmit-only.
+  Serial.begin(115200, SERIAL_8N1, SERIAL_TX_ONLY);
+#else
   Serial.begin(115200);
+#endif
   // Give the USB-serial link ~2.5s to re-sync after the auto-reset so the early
   // boot diagnostics (I2C scan, LCD status) are actually captured by the monitor.
   delay(2500);
-  Serial.println(F("\n\n===== [MediSync] Booting v2.1.4 ====="));
+  Serial.println(F("\n\n===== [MediSync] Booting v3.0.0 (disc dispenser) ====="));
 
-  // Buzzer
+  // Buzzer and indicator LEDs
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, LOW);
+  led_init();
+
+  // Saved disc sides and capsule counts — must load before servo_init().
+  storage_init();
 
   // I2C bus first, with a timeout so a stuck device can't freeze boot,
   // then scan so the log shows exactly what's connected (LCD 0x27, RTC 0x68).
@@ -264,6 +382,7 @@ void setup() {
   rtc_get_time_str(tStr, sizeof(tStr));
   rtc_get_date_str(dStr, sizeof(dStr));
   lcd_show_idle(tStr, dStr);
+  updateRedLed();
 
   Serial.println(F("[Main] Setup complete — entering main loop"));
 }
@@ -271,11 +390,17 @@ void setup() {
 // ─── Arduino loop ─────────────────────────────────────────────────────────────
 void loop() {
   unsigned long now = millis();
+  led_tick();
+
+  // ── 0. Capsule waiting in the drawer? Works offline too. ──────────────────
+  servicePickup(now);
 
   // ── 1. WiFi watchdog ──────────────────────────────────────────────────────
   if (WiFi.status() != WL_CONNECTED) {
+    updateRedLed();
     Serial.println(F("[WiFi] Disconnected — reconnecting"));
     connectWiFi();
+    updateRedLed();
     return;
   }
 
@@ -316,16 +441,12 @@ void loop() {
       if (schedule[i].fired) continue;
       if (rtc_time_matches(schedule[i].scheduledTime, schedule[i].shiftMinutes)) {
         handleDispense(i);
-        // After dispensing, show idle again
-        rtc_get_time_str(tStr, sizeof(tStr));
-        rtc_get_date_str(dStr, sizeof(dStr));
-        lcd_show_idle(tStr, dStr);
         break;   // Handle one dose per second loop pass
       }
     }
 
-    // Update idle clock display
-    lcd_show_idle(tStr, dStr);
+    // Idle clock — but keep "Pull the drawer" up while a capsule is waiting.
+    if (!pending.active) lcd_show_idle(tStr, dStr);
   }
 
   // ── 6. Force dispense command from app ────────────────────────────────────
@@ -344,6 +465,13 @@ void loop() {
           break;
         }
       }
+    }
+
+    int refillTube = 0;
+    if (firebase_check_refill(&refillTube)) {
+      Serial.print(F("[Main] Refill command: "));
+      Serial.println(refillTube);
+      handleRefill(refillTube);
     }
 
     // LCD override message from app

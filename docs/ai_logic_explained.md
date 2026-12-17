@@ -64,7 +64,7 @@ For each medicine M, for each day-of-week D:
 **Algorithm**:
 ```
 For each compartment C:
-  If pillsRemaining <= 5 AND pillsRemaining > 0:
+  If pillsRemaining <= 2 AND pillsRemaining > 0:   (a full tube holds 7)
     Raise: LOW_STOCK (warning, confidence 1.0)
   If pillsRemaining == 0:
     Raise: EMPTY_COMPARTMENT (critical, confidence 1.0)
@@ -72,7 +72,7 @@ For each compartment C:
 
 **What it does**: Auto-generates an alert that is marked for caregiver notification. The NodeMCU also shows "LOW STOCK!" on the LCD and beeps twice after dispensing from a low compartment.
 
-**Why confidence is 1.0**: This is a deterministic measurement — the count is either ≤5 or it isn't. No probability needed.
+**Why confidence is 1.0**: This is a deterministic measurement — the count is either ≤2 or it isn't. No probability needed.
 
 ---
 

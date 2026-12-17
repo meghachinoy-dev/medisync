@@ -135,14 +135,21 @@ Produces optimised files in `app/build/` ready for deployment to Netlify, Vercel
 
 ## Part 3: Hardware Assembly
 
-### Step 1: Physical Dispenser Box
+### Step 1: Mechanical Assembly (ED-CDA-01)
 
-1. Cut 6 equal compartments from cardboard/PVC (approx. 8cm × 8cm × 5cm each)
-2. Arrange in a 2×3 grid
-3. Mount one SG90 servo at the bottom of each compartment
-4. Create a rotating disc or sliding gate mechanism attached to each servo horn
-5. Cut a small pill exit hole at the bottom front of each compartment
-6. Mount the IR sensor (compartment 1 only) pointing downward through its exit hole
+Build the unit to the drawings in [`../cad/`](../cad/), following the assembly
+sequence in the technical description PDF there:
+
+1. Fit the four 4040 pillars on the bottom plate, then the top plate.
+2. Mount the rest plate (servo mounting plate, with the 6 drop holes).
+3. Fix each SG90 below the plate with 2 screws and couple its nylon disc.
+   **Fit each disc at 0° with a pocket under the tube.** See
+   [`mechanism.md`](mechanism.md) for why this matters.
+4. Fit the six SS316 tubes in their holders, about 0.5 mm above the discs.
+5. Fit the tray, then the drawer with its guide, handle and stopper.
+6. Mount the LCD and the two LEDs on the front panel. Stick the
+   breadboard to the bottom plate.
+7. Close the panels and fit the six M12 filling knobs.
 
 ### Step 2: Electronics Wiring
 
@@ -154,24 +161,26 @@ Key points:
 - Power servos from external 5V 3A supply, NOT from NodeMCU
 - Connect all GNDs together (NodeMCU + external supply)
 - Add 100µF capacitor on 5V rail near servos
-- DS3231 and LCD share the I2C bus (D1=SCL, D2=SDA)
-- Power the DS3231 and LCD backpack from NodeMCU **3V3**, not 5V — the shared I2C bus must stay at 3.3V (ESP8266 pins are not 5V-tolerant)
+- The LCD is the only I2C device (D1=SCL, D2=SDA). There is no DS3231 RTC and no IR sensor: the time comes from NTP over WiFi, and A0 is left unconnected
+- Power the LCD backpack from NodeMCU **3V3**, not 5V — the I2C bus must stay at 3.3V (ESP8266 pins are not 5V-tolerant)
 - Buzzer is on **D0 (GPIO16)** via an NPN transistor; all 6 servo signals are on D3–D8
 
 ### Step 3: Test Each Servo
 
-Upload this minimal test sketch to verify each servo works before the full firmware:
+Upload this minimal test sketch to verify each servo works before the full firmware.
+**Run it with the discs removed.** With a disc and capsules fitted, the
+out-and-back sweep drops two capsules.
 
 ```cpp
 #include <Servo.h>
 Servo s;
-void setup() { s.attach(14); }  // Change pin to test each servo
+void setup() { s.attach(14, 500, 2400); }  // Change pin per servo; 500–2400 µs = full 0–180°
 void loop() { s.write(180); delay(1000); s.write(0); delay(1000); }
 ```
 
 ### Step 4: Verify I2C Devices
 
-Run the I2C scanner (in `docs/circuit_diagram.md`) to confirm DS3231 (0x68) and LCD (0x27) are detected.
+Run the I2C scanner (in `docs/circuit_diagram.md`) to confirm the LCD (0x27) is detected. It should be the only device.
 
 ---
 
@@ -200,7 +209,7 @@ Download Arduino IDE 2.x from [arduino.cc/en/software](https://www.arduino.cc/en
 
 ### Step 4: Configure `config.h`
 
-Open `firmware/medisync_firmware/config.h` and fill in:
+Copy `firmware/medisync_firmware/config.example.h` to `config.h` in the same folder, then open `config.h` and fill in:
 
 ```cpp
 #define WIFI_SSID     "YourWiFiName"
@@ -233,7 +242,7 @@ Open `firmware/medisync_firmware/config.h` and fill in:
 2. Click the **Upload** button (right arrow)
 3. Wait for "Done uploading" message
 
-> **Note**: Disconnect servo 3 and 4 signal wires from D3 and D4 before flashing. Reconnect after upload.
+> **Note**: Disconnect the servo 4, 5 and 6 signal wires (D3, D4, D8) before flashing. Reconnect after upload. Keep Tools → Flash Mode on **DIO**.
 
 ### Step 7: Monitor Serial Output
 
@@ -244,7 +253,7 @@ You should see:
 [MediSync] Booting v2.1.4
 [LCD] Initialised
 [Servo] All 6 servos initialised at 0°
-[RTC] Initialised
+[RTC] DS3231 not found ... will use NTP   (expected: no RTC in this build)
 [WiFi] Connecting to YourWiFiName
 [WiFi] Connected, IP: 192.168.1.x
 [Firebase] Initialised
@@ -260,7 +269,7 @@ You should see:
 1. Open the app at `http://localhost:3000` and **sign in** with your account
 2. Click **"Medicines"** in the sidebar
 3. Click **"+ Add Medicine"**
-4. Fill in: Name, Dosage, Form, Compartment number, Days, Times
+4. Fill in: Name, Dosage, capsule size (diameter × length, mm), then accept the recommended tube or pick another, Days, Times. Each dose time drops one capsule from that tube.
 5. Click **"Save Medicine"**
 
 The app writes to Firebase. Within 30 seconds, the NodeMCU polls Firebase and loads the new schedule. You'll see "Schedule loaded, entries: X" in the serial monitor.
@@ -276,9 +285,9 @@ The app writes to Firebase. Within 30 seconds, the NodeMCU polls Firebase and lo
 | App shows "Firebase denied access" / `permission_denied` | Deploy the security rules (`npm run deploy:rules` or paste in console) and make sure you're signed in |
 | Device dispenses but nothing shows in the app | `FIREBASE_OWNER_UID` in `config.h` doesn't match your account's UID — fix it and re-flash |
 | LCD shows nothing | Check I2C address with scanner; try 0x3F instead of 0x27 |
-| RTC shows wrong time | Sketch uses compile time — upload and run immediately |
+| Wrong time / doses never fire | The clock comes from NTP, so WiFi must be up; look for `[NTP] Time synced (IST)` in Serial Monitor |
 | Servo twitches on boot | Add 100µF cap on 5V rail; external power supply needed |
 | Firebase `getJSON` fails | Check FIREBASE_HOST (no `https://`), check legacy secret |
 | NodeMCU resets repeatedly | Watchdog timer — check for blocking code in loop() |
-| IR sensor always triggers | Adjust pot on IR module; check IR_PILL_THRESHOLD value |
+| Tube count wrong after refilling | Press **Refilled (7)** on that tube in Hardware Monitor |
 | WiFi won't connect | Check SSID/password; NodeMCU only supports 2.4GHz WiFi |

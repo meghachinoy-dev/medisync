@@ -104,8 +104,8 @@ void firebase_clear_schedule_update_flag() {
 
 // ─── Dose logging ─────────────────────────────────────────────────────────────
 void firebase_log_dose(int compartment, const char* medicineId,
-                       const char* scheduledTime, const char* status,
-                       bool irConfirmed, int pillsRemaining) {
+                       const char* scheduledTime, const char* actualTime,
+                       const char* status, bool irConfirmed, int pillsRemaining) {
   time_t now = time(nullptr);
   struct tm* t = localtime(&now);
 
@@ -121,7 +121,8 @@ void firebase_log_dose(int compartment, const char* medicineId,
   StaticJsonDocument<256> doc;
   doc["medicineId"]         = medicineId;
   doc["scheduledTime"]      = scheduledTime;
-  doc["actualTime"]         = scheduledTime;
+  doc["actualTime"]         = actualTime;
+  doc["compartment"]        = compartment;
   doc["status"]             = status;
   doc["dispensedByHardware"] = true;
   doc["confirmedByIR"]      = irConfirmed;
@@ -171,6 +172,15 @@ void firebase_write_compartment(int num, int pillsRemaining, const char* status)
 
   snprintf(path, sizeof(path), USER_BASE "/compartments/%d/status", num);
   Firebase.setString(fbData, path, status);
+
+  snprintf(path, sizeof(path), USER_BASE "/compartments/%d/pillsMax", num);
+  Firebase.setInt(fbData, path, DEFAULT_PILLS_MAX);
+}
+
+void firebase_mark_refilled(int num) {
+  char path[128];
+  snprintf(path, sizeof(path), USER_BASE "/compartments/%d/lastRefilled", num);
+  Firebase.setDouble(fbData, path, (double)time(nullptr) * 1000.0);   // ms epoch
 }
 
 // ─── AI shift lookup ──────────────────────────────────────────────────────────
@@ -200,9 +210,21 @@ int firebase_load_ai_shifts(const char* medicineId) {
 bool firebase_check_force_dispense(int* compartmentOut) {
   if (!Firebase.getInt(fbData, USER_BASE "/hardware_commands/force_dispense")) return false;
   int comp = fbData.intData();
-  if (comp >= 1 && comp <= 6) {
+  if (comp >= 1 && comp <= NUM_COMPARTMENTS) {
     *compartmentOut = comp;
     Firebase.setInt(fbData, USER_BASE "/hardware_commands/force_dispense", 0);
+    return true;
+  }
+  return false;
+}
+
+// ─── Refill command ───────────────────────────────────────────────────────────
+bool firebase_check_refill(int* tubeOut) {
+  if (!Firebase.getInt(fbData, USER_BASE "/hardware_commands/refill")) return false;
+  int tube = fbData.intData();
+  if ((tube >= 1 && tube <= NUM_COMPARTMENTS) || tube == 9) {
+    *tubeOut = tube;
+    Firebase.setInt(fbData, USER_BASE "/hardware_commands/refill", 0);
     return true;
   }
   return false;

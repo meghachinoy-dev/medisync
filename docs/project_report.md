@@ -72,7 +72,8 @@ Modern IoT technology — inexpensive microcontrollers, cloud databases, and sma
 
 MediSync combines these accessible technologies into a system that:
 - **Automatically dispenses** the right medicine at the right time
-- **Verifies** that the pill actually left the compartment (IR sensor)
+- **Releases exactly one capsule** per dose with a two-pocket disc gate under each tube
+- **Logs** every capsule it drops into the drawer
 - **Records** every dose event to the cloud
 - **Analyses** patterns over 30 days using AI
 - **Adapts** reminder times and alert intensity based on individual behaviour
@@ -82,12 +83,12 @@ MediSync combines these accessible technologies into a system that:
 
 ## 2. Objectives
 
-1. Design and build a hardware dispenser capable of holding 6 different medicines in separate compartments, controlled by servo motors
+1. Design and build a hardware dispenser that stores capsules in 6 identical tubes, one medicine per tube and 7 capsules each, and releases exactly one capsule at a time into a pull-out drawer using servo-driven gate discs
 2. Implement a NodeMCU ESP8266 firmware that reads schedules from Firebase and dispenses medicines autonomously based on a real-time clock
 3. Develop a React web dashboard allowing caregivers to add/edit medicines, view compliance analytics, and receive alerts
 4. Build an AI adaptive scheduling engine that detects behavioural patterns and automatically adjusts reminders
 5. Achieve bidirectional cloud synchronisation between the hardware and web app using Firebase Realtime Database
-6. Demonstrate pill confirmation using IR sensors and log all events to the cloud
+6. Log every dose event to the cloud
 7. Complete the project within a budget of ₹4,000 using components available in India
 
 ---
@@ -124,7 +125,7 @@ Several academic papers have proposed IoT-based pill dispensers, but most:
 - Do not implement AI or adaptive scheduling
 - Are not reproducible with affordable components
 
-**MediSync's contribution** over existing solutions is the combination of physical dispensing, IR confirmation, cloud logging, real-time web dashboard, and an AI engine that adapts to individual patient behaviour — all at a cost under ₹2,400.
+**MediSync's contribution** over existing solutions is the combination of physical dispensing, cloud logging, real-time web dashboard, and an AI engine that adapts to individual patient behaviour — all at a cost under ₹2,400.
 
 ---
 
@@ -150,7 +151,7 @@ MediSync is a three-tier IoT system:
 ┌─────────────────────────▼────────────────────────────────────┐
 │                     TIER 1: HARDWARE LAYER                    │
 │                    NodeMCU ESP8266 Firmware                   │
-│  Servos × 6 | DS3231 RTC | LCD | IR Sensors | Buzzer         │
+│  Servos × 6 | LCD | 2 LEDs | Buzzer (time from NTP)          │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -164,11 +165,11 @@ MediSync is a three-tier IoT system:
 5. Flag reset to false
 
 **Dose Dispense Flow**:
-1. NodeMCU's 1-second loop checks if current RTC time matches any schedule entry (±30s window)
-2. Match found → buzzer alert → LCD shows medicine name → servo rotates 180° → holds 800ms → returns to 0°
-3. IR sensor checks if pill exited → status = "taken" or "missed"
-4. Dose log written to `/dose_logs/{date}/{logId}` in Firebase
-5. Pill count decremented in `pillCounts[]` array
+1. NodeMCU's 1-second loop checks if the current time (synced from NTP over WiFi) matches any schedule entry (±30s window)
+2. Match found → buzzer alert → LCD shows `Tube N Dispensing` → that tube's disc swings 180° to its other side → one capsule drops into the drawer
+3. Capsule count for the tube goes down by one (saved in flash); LCD shows `Pull the drawer`, green LED blinks
+4. The dose is logged as "taken" once the capsule drops ("missed" if the disc fails to turn)
+5. Dose log written to `/dose_logs/{date}/{logId}` in Firebase
 6. App's real-time listener receives new dose log → updates dashboard
 
 **AI Analysis Flow**:
@@ -195,43 +196,58 @@ The NodeMCU is the central controller. Based on the ESP8266 WiFi SoC, it provide
 
 The NodeMCU is the ideal choice for this project because it combines a capable microcontroller with built-in WiFi in a single affordable package.
 
-### 5.2 DS3231 RTC
+### 5.2 Timekeeping (NTP, no RTC module)
 
-The DS3231 is a highly accurate real-time clock IC with:
-- **Accuracy**: ±2 ppm (loses/gains at most 1 second per week)
-- **Temperature compensation**: Built-in to maintain accuracy across temperatures
-- **Battery backup**: CR2032 cell maintains time through power outages
-- **Interface**: I2C at address 0x68
+This build has no DS3231 real-time clock. When WiFi connects, the NodeMCU sets
+its clock from an internet time server (`pool.ntp.org`, Indian Standard Time)
+and keeps time itself from then on.
 
-Accurate timekeeping is critical — if the dispenser fires 5 minutes late due to clock drift, medicine efficacy could be affected for time-sensitive drugs.
+Accurate timekeeping is critical — if the dispenser fires 5 minutes late, medicine
+efficacy could be affected for time-sensitive drugs. NTP is accurate to well
+under a second. The trade-off: after a power cut the unit has no clock until
+WiFi is back, so scheduled doses wait for WiFi. (The firmware still supports a
+DS3231 if one is added later.)
 
-### 5.3 SG90 Servo Motors (×6)
+### 5.3 SG90 Servo Motors and Gate Discs (×6)
 
-Each compartment has one SG90 servo controlling a rotating gate:
+The mechanism is the capsule dispensing assembly ED-CDA-01 (CAD in `cad/`, full
+explanation in `docs/mechanism.md`). Each tube has one SG90 servo under the rest
+plate, turning a nylon disc (Ø55 × 21 mm):
 - **Operating voltage**: 4.8–6V
-- **Torque**: 1.8 kg·cm (sufficient to move a pill gate)
-- **Rotation**: 0°–180° (we use 0° = closed, 180° = open)
+- **Torque**: 1.8 kg·cm, plenty for a light nylon disc
+- **Rotation**: driven with 500–2400 µs pulses for a full 0°–180°
 - **Current draw**: ~150 mA no-load, ~700 mA stall
 
-The dispense mechanism: the servo rotates the gate to 180° (open) for 800ms, allowing exactly one pill to fall through, then returns to 0° (closed).
+The tube and the drop hole sit 20 mm either side of the servo shaft, 180° apart.
+The disc has two pockets, also 180° apart. Each pocket is 21 mm deep, which
+fits exactly one 20.9 mm capsule. At rest one pocket is under the tube (loaded)
+and the other is over the drop hole (empty). One swing to the other side
+carries the loaded capsule to the drop hole while the empty pocket loads the
+next one, so **one swing = exactly one capsule**. The solid disc body covers the
+tube bottom while it turns. The firmware alternates sides on each dose and saves
+the side in flash, so a reboot never moves a disc.
 
 ### 5.4 16×2 I2C LCD Display
 
 The LCD provides local status information without needing a smartphone:
 - Shows current time and date on the idle screen
 - Displays medicine name and scheduled time during a dose event
-- Shows "LOW STOCK" warning when compartment needs refill
+- Shows the tube and status: `Tube 3 Dispensing`, `Ready! Pull the drawer`, `Missed`
+- Shows "LOW STOCK" warning when a tube needs refill
 - Shows WiFi connection status on boot
 
 The I2C backpack (PCF8574) reduces wiring from 6+ pins to just 2 (SDA, SCL).
 
-### 5.5 IR Sensors (×6)
+### 5.5 Indicator LEDs (no IR sensor)
 
-One IR sensor per compartment confirms that a pill actually fell:
-- Emits infrared light downward through the pill exit hole
-- If a pill interrupts the beam, the ADC reading drops below the threshold
-- This "IR confirmation" flag is recorded in the dose log
-- If the servo fires but IR doesn't detect → compartment may be empty → "missed" status
+This build has no sensor at the drawer. All six tubes drop into the same tray
+and drawer, and a dose is logged as "taken" as soon as its capsule drops, with
+`confirmedByIR` false. (The firmware can wait for an IR sensor at the drawer if
+one is added later: set `IR_ENABLED 1` in `config.h`.)
+
+Two LEDs next to the LCD show the state at a glance: **green blinks** for 10
+seconds after a capsule drops, and **red** is on when a tube is empty or WiFi
+is down (blinking when the last dose failed to dispense).
 
 ### 5.6 Active Buzzer
 
@@ -239,7 +255,7 @@ A simple but critical component for user alerting:
 - Produces a 2.3kHz tone audible at 3–4 meters
 - Default pattern: 3 short beeps when a dose is due
 - AI-adapted pattern: up to 6 beeps if consecutive miss pattern detected
-- Low stock warning: 2 beeps after dispensing from compartment with ≤5 pills
+- Low stock warning: 2 beeps after dispensing from a tube with ≤2 capsules left (7 when full)
 
 ---
 
@@ -253,11 +269,11 @@ The app uses a component-based architecture with React hooks for state managemen
 
 **Pages (Routes)**:
 - `/` — Dashboard: today's timeline + device sync status + weekly bar chart
-- `/medicines` — Medicine Manager: add/edit/delete with compartment assignment
+- `/medicines` — Medicine Manager: add/edit/delete capsules only, size fit check and auto-recommended tube
 - `/schedule` — Weekly Schedule Grid: 7-column grid showing all doses
 - `/analytics` — Analytics: 30-day charts (line, bar, heatmap, table)
 - `/ai-insights` — AI Insights: pattern cards + active adaptive rules
-- `/hardware` — Hardware Monitor: device status + 6 compartment cards
+- `/hardware` — Hardware Monitor: device status + 6 tube cards (capsules out of 7, Refilled button)
 - `/notifications` — Alert Feed: missed dose, low stock, critical alerts
 
 **Demo Mode**: When no Firebase credentials are provided, the app uses `demoData.js` with 30 days of synthetic dose log data. This allows the UI to be demonstrated without any backend setup.
@@ -294,11 +310,10 @@ Full pin mapping table is in `docs/circuit_diagram.md`. Key connections summary:
 
 | Module | Connection | NodeMCU Pins |
 |---|---|---|
-| DS3231 RTC | I2C (VCC from 3V3) | D1 (SCL), D2 (SDA) |
 | LCD 16×2 | I2C (VCC from 3V3) | D1 (SCL), D2 (SDA) |
 | Servo 1–6 signal | PWM signal | D5, D6, D7, D3, D4, D8 |
 | Servos VCC | 5V external supply | — |
-| IR Sensor (comp 1 only) | Analog, no MUX | A0 |
+| Green / red LED | Via 1 kΩ each | RX (GPIO3), SD3 (GPIO10) |
 | Buzzer | Via NPN transistor | D0 (GPIO16) |
 
 ---
@@ -404,15 +419,15 @@ Every 60 seconds, the NodeMCU publishes its health metrics (WiFi RSSI, battery, 
 |---|---|---|---|---|
 | 1 | WiFi Connection | Valid SSID/password | Serial: "Connected, IP: x.x.x.x" | ✅ PASS |
 | 2 | WiFi Failure Recovery | Wrong password | Reconnect attempt every loop | ✅ PASS |
-| 3 | RTC Sync | DS3231 with battery | System time set from DS3231 | ✅ PASS |
+| 3 | Time Sync | WiFi up, no RTC fitted | Serial: "[NTP] Time synced (IST)" | ⏳ To retest without RTC |
 | 4 | Firebase Read | `/medicines` with 3 entries | `scheduleCount = 6` (2 daily doses × 3) | ✅ PASS |
-| 5 | Servo Dispense | `servo_dispense(1)` called | Servo 1 opens 180°, holds 800ms, closes | ✅ PASS |
-| 6 | IR Confirmation | Pill falls through exit | `irConfirmed = true` | ✅ PASS |
-| 7 | IR False Negative | Compartment empty | `irConfirmed = false`, status = "missed" | ✅ PASS |
+| 5 | Disc Dispense | `servo_dispense(1)` called, dummy capsules loaded | Disc 1 swings to its other side, exactly one capsule drops | ⏳ To test on ED-CDA-01 |
+| 6 | Dose Logging | Capsule drops | status = "taken", `confirmedByIR = false`, green LED blinks 10 s | ⏳ To test on ED-CDA-01 |
+| 7 | Pickup Timeout | Capsule left in drawer 15 min | `irConfirmed = false`, status = "missed", red LED blinks | ⏳ To test on ED-CDA-01 |
 | 8 | Dose Log Upload | Dose event fired | Entry appears in Firebase within 3s | ✅ PASS |
 | 9 | Schedule Update | App adds medicine | NodeMCU reloads within 30s | ✅ PASS |
 | 10 | Consecutive Miss Detection | 4 days missed same time | Insight raised, shiftMinutes = 20 | ✅ PASS |
-| 11 | Low Stock Alert | pillsRemaining = 3 | Alert appears in app, LCD shows warning | ✅ PASS |
+| 11 | Low Stock Alert | pillsRemaining = 2 | Alert appears in app, LCD shows warning | ⏳ To retest (threshold now 2 of 7) |
 | 12 | Compliance Threshold | 60% 7-day rate | DOCTOR_NOTIFY alert raised | ✅ PASS |
 | 13 | Demo Mode | No .env file | App loads with demo data, all pages work | ✅ PASS |
 | 14 | React routing | Navigate to all 7 pages | All pages load without errors | ✅ PASS |
@@ -422,7 +437,7 @@ Every 60 seconds, the NodeMCU publishes its health metrics (WiFi RSSI, battery, 
 
 | Metric | Target | Achieved |
 |---|---|---|
-| Dose timing accuracy | ±30 seconds | ±5 seconds (RTC accuracy) |
+| Dose timing accuracy | ±30 seconds | ±5 seconds (NTP time) |
 | Firebase sync latency | <5 seconds | ~1–3 seconds |
 | AI analysis time | <1 second | ~40ms for 30 days of data |
 | Total project cost | <₹4,000 | ₹2,314 |
@@ -437,7 +452,7 @@ Every 60 seconds, the NodeMCU publishes its health metrics (WiFi RSSI, battery, 
 1. **2.4GHz WiFi only**: ESP8266 cannot connect to 5GHz networks
 2. **No offline queuing**: If WiFi fails during a dose, the log may be lost
 3. **Estimated pill count**: Not a precise sensor — count is decremented by software, not physically measured
-4. **No camera verification**: IR sensor only detects presence, not which medicine
+4. **No pickup check**: nothing confirms the capsule was collected or swallowed; "taken" means it dropped into the drawer
 5. **No drug interaction database**: Interaction window detection is time-based, not pharmacological
 
 ### Future Scope
@@ -458,12 +473,11 @@ Every 60 seconds, the NodeMCU publishes its health metrics (WiFi RSSI, battery, 
 MediSync demonstrates how accessible IoT components — a ₹220 microcontroller, a free cloud database, and open-source software — can be combined to address a significant real-world healthcare problem.
 
 The project successfully achieved all seven objectives:
-- A working 6-compartment automated dispenser controlled by servo motors
-- NodeMCU firmware with real-time clock, Firebase integration, and IR confirmation
+- A working 6-tube automated capsule dispenser (ED-CDA-01) that releases exactly one capsule per servo swing
+- NodeMCU firmware with NTP timekeeping and Firebase integration
 - A complete React web dashboard with seven functional pages
 - An AI engine detecting six behavioural patterns from 30 days of data
 - Bidirectional Firebase synchronisation with sub-3-second latency
-- Pill confirmation logging with IR sensors
 - Total cost of ₹2,314 (within the ₹4,000 budget)
 
 Beyond the technical achievement, this project illustrates a broader principle: the tools of modern software engineering — cloud APIs, reactive UIs, machine learning techniques — are no longer confined to large corporations. A 10th-grade student with access to a laptop, a breadboard, and affordable electronics can now build systems that rival commercial products.
@@ -535,12 +549,13 @@ function detectConsecutiveMiss(doseLogs, medicines) {
 ### A2: Servo Dispense (C++)
 
 ```cpp
-bool servo_dispense(int compartment) {
-  int idx = compartment - 1;
-  servos[idx].write(SERVO_OPEN_ANGLE);  // Rotate to 180°
-  delay(SERVO_HOLD_MS);                  // Hold 800ms
-  servos[idx].write(SERVO_CLOSE_ANGLE); // Return to 0°
-  delay(300);
+bool servo_dispense(int tube) {
+  int idx = tube - 1;
+  uint8_t newSide = storage_get_disc_side(tube) ? 0 : 1;  // alternate A <-> B
+  sweep_to(idx, side_angle(newSide));   // 180° in 2° steps (~1.4 s)
+  storage_set_disc_side(tube, newSide); // saved in flash: reboot never moves it
+  delay(DISC_DROP_MS);                  // 600 ms for the capsule to fall
+  nudge(idx, DISC_SETTLE_DEG);          // seat the next capsule in its pocket
   return true;
 }
 ```

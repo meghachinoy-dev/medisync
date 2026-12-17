@@ -28,7 +28,7 @@ function AuthedApp({ user, logout }) {
   const {
     medicines, compartments, hardwareStatus, doseLogs,
     alerts, aiRules, loading, error, lastSync, isDemo,
-    addMedicine, updateMedicine, deleteMedicine, markAlertRead, pushAIRule,
+    addMedicine, updateMedicine, deleteMedicine, markAlertRead, pushAIRule, refillTube,
   } = useFirebaseData(user.uid);
 
   const { todaySchedule, weekSchedule } = useSchedule(medicines, doseLogs, aiRules);
@@ -82,6 +82,7 @@ function AuthedApp({ user, logout }) {
             element={
               <MedicineManager
                 medicines={medicines}
+                compartments={compartments}
                 addMedicine={addMedicine}
                 updateMedicine={updateMedicine}
                 deleteMedicine={deleteMedicine}
@@ -114,6 +115,7 @@ function AuthedApp({ user, logout }) {
                 compartments={compartments}
                 medicines={medicines}
                 isDemo={isDemo}
+                onRefill={refillTube}
               />
             }
           />

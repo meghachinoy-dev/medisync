@@ -49,9 +49,9 @@ function buildAlertMessage(insight) {
     case 'DAY_OF_WEEK':
       return `${insight.medicine.name} shows a recurring miss pattern. Extra reminder added 30 min before scheduled time.`;
     case 'LOW_STOCK':
-      return `${insight.medicine.name} in compartment ${insight.compartment} has only ${insight.pillsRemaining} pill(s) left. Please refill.`;
+      return `${insight.medicine.name} in tube ${insight.compartment} has only ${insight.pillsRemaining} capsule(s) left. Please refill.`;
     case 'EMPTY_COMPARTMENT':
-      return `${insight.medicine.name} in compartment ${insight.compartment} is EMPTY. Doses cannot be dispensed.`;
+      return `${insight.medicine.name} in tube ${insight.compartment} is EMPTY. Doses cannot be dispensed.`;
     case 'COMPLIANCE_THRESHOLD':
       return `${insight.medicine.name} 7-day compliance is ${Math.round(insight.complianceRate * 100)}% — below the 70% threshold. Doctor notification recommended.`;
     default:

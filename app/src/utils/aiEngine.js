@@ -1,8 +1,9 @@
+import { LOW_STOCK_THRESHOLD } from './device';
+
 // AI adaptive rule engine — pattern detection and schedule adaptation
 
 const CONSECUTIVE_MISS_THRESHOLD = 3;
 const COMPLIANCE_ALERT_THRESHOLD = 0.70;
-const LOW_STOCK_THRESHOLD = 5;
 const INTERACTION_WINDOW_MINUTES = 15;
 const EARLY_TAKE_THRESHOLD_MINUTES = 10;
 
@@ -128,7 +129,7 @@ function detectLowStock(compartments, medicines) {
         type: 'LOW_STOCK',
         severity: 'warning',
         medicine: med,
-        description: `${med.name} (compartment ${compNum}) has only ${comp.pillsRemaining} pill(s) remaining.`,
+        description: `${med.name} (tube ${compNum}) has only ${comp.pillsRemaining} capsule(s) remaining.`,
         suggestedAction: 'Generate REFILL alert to caregiver immediately.',
         autoApply: true,
         confidence: 1.0,
@@ -140,8 +141,8 @@ function detectLowStock(compartments, medicines) {
         type: 'EMPTY_COMPARTMENT',
         severity: 'critical',
         medicine: med,
-        description: `${med.name} (compartment ${compNum}) is EMPTY. Doses cannot be dispensed.`,
-        suggestedAction: 'Refill compartment immediately and notify caregiver.',
+        description: `${med.name} (tube ${compNum}) is EMPTY. Doses cannot be dispensed.`,
+        suggestedAction: 'Refill the tube, press Refilled in Hardware Monitor, and notify caregiver.',
         autoApply: true,
         confidence: 1.0,
         compartment: Number(compNum),

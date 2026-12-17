@@ -1,67 +1,79 @@
 #include "sensor_handler.h"
+#include "storage.h"
+#include "servo_controller.h"
 
-int pillCounts[NUM_COMPARTMENTS];
+static bool    pickupSawClear = false;
+static uint8_t pickupHits     = 0;
 
 void sensor_init() {
   pinMode(IR_ANALOG_PIN, INPUT);
-
-  for (int i = 0; i < NUM_COMPARTMENTS; i++) {
-    pillCounts[i] = DEFAULT_PILLS_MAX;
+  Serial.print(F("[Sensor] Front IR on A0; capsules per tube:"));
+  for (int t = 1; t <= NUM_COMPARTMENTS; t++) {
+    Serial.print(' ');
+    Serial.print(sensor_get_count(t));
   }
-  Serial.print(F("[Sensor] Pill counts initialised; IR sensor on compartment "));
-  Serial.println(IR_SENSOR_COMPARTMENT);
+  Serial.println();
 }
 
-bool sensor_has_ir(int compartment) {
-  return compartment == IR_SENSOR_COMPARTMENT;
+bool sensor_hand_present() {
+  return analogRead(IR_ANALOG_PIN) < IR_HAND_THRESHOLD;
 }
 
-bool sensor_pill_detected(int compartment) {
-  // A0 is the only analog input, so just one compartment can be sensed. Callers
-  // must check sensor_has_ir() first — an unsensed compartment reports false
-  // here, which is "unknown", not "no pill".
-  if (!sensor_has_ir(compartment)) return false;
+void sensor_pickup_arm() {
+  pickupSawClear = false;
+  pickupHits     = 0;
+}
 
+bool sensor_pickup_poll() {
   int reading = analogRead(IR_ANALOG_PIN);
-  // Below threshold = IR beam interrupted = pill present in path
-  bool detected = reading < IR_PILL_THRESHOLD;
+  bool seen = reading < IR_HAND_THRESHOLD;
 
-  Serial.print(F("[Sensor] Comp "));
-  Serial.print(compartment);
-  Serial.print(F(" IR: "));
-  Serial.print(reading);
-  Serial.print(F(" -> "));
-  Serial.println(detected ? F("PILL DETECTED") : F("no pill"));
+  if (!seen) {
+    pickupSawClear = true;
+    pickupHits = 0;
+    return false;
+  }
+  if (!pickupSawClear) return false;   // blocked since arming — ignore
 
-  return detected;
+  if (++pickupHits >= IR_DEBOUNCE_READS) {
+    Serial.print(F("[Sensor] Pickup seen at the drawer (IR "));
+    Serial.print(reading);
+    Serial.println(')');
+    return true;
+  }
+  return false;
 }
 
-void sensor_decrement_count(int compartment) {
-  if (compartment < 1 || compartment > NUM_COMPARTMENTS) return;
-  int idx = compartment - 1;
-  if (pillCounts[idx] > 0) pillCounts[idx]--;
-  Serial.print(F("[Sensor] Comp "));
-  Serial.print(compartment);
-  Serial.print(F(" pills remaining: "));
-  Serial.println(pillCounts[idx]);
+void sensor_decrement_count(int tube) {
+  int c = storage_get_count(tube);
+  if (c > 0) storage_set_count(tube, c - 1);
+  Serial.print(F("[Sensor] Tube "));
+  Serial.print(tube);
+  Serial.print(F(" capsules left: "));
+  Serial.println(storage_get_count(tube));
 }
 
-void sensor_refill(int compartment) {
-  if (compartment < 1 || compartment > NUM_COMPARTMENTS) return;
-  pillCounts[compartment - 1] = DEFAULT_PILLS_MAX;
-  Serial.print(F("[Sensor] Comp "));
-  Serial.print(compartment);
-  Serial.println(F(" refilled to max"));
+void sensor_refill(int tube) {
+  storage_set_count(tube, DEFAULT_PILLS_MAX);
+  Serial.print(F("[Sensor] Tube "));
+  Serial.print(tube);
+  Serial.println(F(" refilled"));
 }
 
-int sensor_get_count(int compartment) {
-  if (compartment < 1 || compartment > NUM_COMPARTMENTS) return 0;
-  return pillCounts[compartment - 1];
+int sensor_get_count(int tube) {
+  return storage_get_count(tube);
 }
 
-const char* sensor_get_status(int compartment) {
-  int count = sensor_get_count(compartment);
+const char* sensor_get_status(int tube) {
+  int count = sensor_get_count(tube);
   if (count == 0)                    return "EMPTY";
   if (count <= LOW_STOCK_THRESHOLD)  return "LOW";
   return "OK";
+}
+
+bool sensor_any_empty() {
+  for (int t = 1; t <= NUM_COMPARTMENTS; t++) {
+    if (servo_is_wired(t) && sensor_get_count(t) == 0) return true;
+  }
+  return false;
 }

@@ -1,4 +1,11 @@
-# MediSync — 3D Printed Enclosure
+# MediSync — 3D Printed Enclosure (superseded)
+
+> **Superseded (Dec 2026).** The current mechanical design is the capsule
+> dispensing assembly **ED-CDA-01**: an aluminium frame with polycarbonate
+> panels, six SS316 tubes, two-pocket nylon disc gates and a pull-out drawer. See
+> [`../cad/`](../cad/) and [`../docs/mechanism.md`](../docs/mechanism.md). The
+> firmware and app now follow that design: 7 capsules per tube, one capsule per
+> disc swing. This folder is kept for reference only.
 
 The dispenser **body**: a 2×3 pill-compartment tower on an electronics base, with a
 fill lid and a pull-out collection tray. Parametric OpenSCAD model → printable STLs.

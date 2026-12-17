@@ -42,6 +42,12 @@
             },
             "status": {
               ".validate": "newData.isString() && (newData.val() === 'OK' || newData.val() === 'LOW' || newData.val() === 'EMPTY' || newData.val() === 'UNASSIGNED')"
+            },
+            "pillsMax": {
+              ".validate": "newData.isNumber() && newData.val() >= 1 && newData.val() <= 7"
+            },
+            "lastRefilled": {
+              ".validate": "newData.isNumber()"
             }
           }
         },
@@ -70,6 +76,9 @@
           },
           "force_dispense": {
             ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 6"
+          },
+          "refill": {
+            ".validate": "newData.isNumber() && (newData.val() >= 0 && newData.val() <= 6 || newData.val() === 9)"
           },
           "lcd_message": {
             ".validate": "newData.isString() && newData.val().length <= 32"

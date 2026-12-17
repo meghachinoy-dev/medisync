@@ -4,33 +4,38 @@
 #include <Arduino.h>
 #include "config.h"
 
-// ─── Pill counts per compartment (estimated, not absolute) ───────────────────
-extern int pillCounts[NUM_COMPARTMENTS];  // Index 0 = compartment 1
+// ─── Front-panel IR sensor and per-tube capsule counts ───────────────────────
+// Counts are estimates (the unit cannot see inside the tubes): each dispense
+// takes one off, a refill from the app sets it back to DEFAULT_PILLS_MAX.
+// They are kept in flash via storage.h, so a reboot does not reset them.
 
-// ─── Initialise IR sensor pins ───────────────────────────────────────────────
+// Set up the IR pin. Call storage_init() first.
 void sensor_init();
 
-// ─── True if this compartment has an IR sensor wired on the current build ────
-// Only IR_SENSOR_COMPARTMENT does, since A0 is the ESP8266's sole analog input.
-bool sensor_has_ir(int compartment);
+// Raw "is something in front of the IR sensor right now" (one ADC read).
+bool sensor_hand_present();
 
-// ─── Read IR sensor for a given compartment (1–6) ────────────────────────────
-// Returns true if a pill was detected (object sensed = low ADC reading).
-// Returns false for compartments without a sensor — check sensor_has_ir() first,
-// since false there means "unknown", not "no pill".
-bool sensor_pill_detected(int compartment);
+// Debounced pickup detector. Call sensor_pickup_arm() right after a capsule is
+// dropped, then sensor_pickup_poll() often. It returns true once a hand is seen
+// for IR_DEBOUNCE_READS reads in a row, but only after the sensor has read
+// clear at least once since arming — so a sensor that is blocked all the time
+// cannot fake a pickup.
+void sensor_pickup_arm();
+bool sensor_pickup_poll();
 
-// ─── Decrement pill count after confirmed dispense ───────────────────────────
-void sensor_decrement_count(int compartment);
+// Take one capsule off a tube's count (after a dispense).
+void sensor_decrement_count(int tube);
 
-// ─── Refill a compartment — reset count to DEFAULT_PILLS_MAX ─────────────────
-void sensor_refill(int compartment);
+// Refill a tube: count back to DEFAULT_PILLS_MAX.
+void sensor_refill(int tube);
 
-// ─── Get current estimated pill count for compartment ────────────────────────
-int sensor_get_count(int compartment);
+// Current estimated capsule count for a tube (1–6).
+int sensor_get_count(int tube);
 
-// ─── Status string based on count ────────────────────────────────────────────
-// Returns "OK", "LOW", "EMPTY"
-const char* sensor_get_status(int compartment);
+// "OK", "LOW" or "EMPTY" from the count.
+const char* sensor_get_status(int tube);
+
+// True if any wired tube is empty (drives the red LED).
+bool sensor_any_empty();
 
 #endif // SENSOR_HANDLER_H

@@ -8,6 +8,7 @@ import {
   demoAlerts,
   demoAIRules,
 } from '../utils/demoData';
+import { TUBE_CAPACITY } from '../utils/device';
 
 // The device pushes a heartbeat (lastSeen) every 60s. If we haven't heard from
 // it within this window, treat it as offline — the firmware can't write
@@ -99,30 +100,51 @@ export function useFirebaseData(uid) {
     return () => unsubs.forEach((u) => typeof u === 'function' && u());
   }, [uid, userPath]);
 
+  // Remember which medicine a tube holds. medicineName is kept after the
+  // medicine is deleted, so the app can warn about leftover capsules.
+  const setTubeOwner = useCallback(async (tube, id, name) => {
+    if (!tube) return;
+    const patch = id ? { medicineId: id, medicineName: name } : { medicineId: null };
+    if (DEMO_MODE) {
+      setCompartments((prev) => ({ ...prev, [tube]: { ...(prev[tube] || {}), ...patch } }));
+      return;
+    }
+    await update(ref(database, userPath(`/compartments/${tube}`)), patch);
+  }, [userPath]);
+
   const addMedicine = useCallback(async (medicine) => {
     if (DEMO_MODE) {
       const id = `med_${Date.now()}`;
       setMedicines((prev) => ({ ...prev, [id]: { ...medicine, id, addedAt: Date.now(), active: true } }));
+      await setTubeOwner(medicine.compartmentNumber, id, medicine.name);
       return id;
     }
     const medicinesRef = ref(database, userPath('/medicines'));
     const newRef = push(medicinesRef);
     const id = newRef.key;
     await set(newRef, { ...medicine, id, addedAt: Date.now(), active: true });
+    await setTubeOwner(medicine.compartmentNumber, id, medicine.name);
     await set(ref(database, userPath('/hardware_commands/schedule_update')), true);
     return id;
-  }, [userPath]);
+  }, [userPath, setTubeOwner]);
 
   const updateMedicine = useCallback(async (id, updates) => {
+    const oldTube = medicines[id]?.compartmentNumber;
+    const newTube = updates.compartmentNumber ?? oldTube;
+    const name = updates.name ?? medicines[id]?.name;
     if (DEMO_MODE) {
       setMedicines((prev) => ({ ...prev, [id]: { ...prev[id], ...updates } }));
-      return;
+    } else {
+      await update(ref(database, userPath(`/medicines/${id}`)), updates);
     }
-    await update(ref(database, userPath(`/medicines/${id}`)), updates);
+    if (oldTube && oldTube !== newTube) await setTubeOwner(oldTube, null);
+    await setTubeOwner(newTube, id, name);
+    if (DEMO_MODE) return;
     await set(ref(database, userPath('/hardware_commands/schedule_update')), true);
-  }, [userPath]);
+  }, [userPath, medicines, setTubeOwner]);
 
   const deleteMedicine = useCallback(async (id) => {
+    await setTubeOwner(medicines[id]?.compartmentNumber, null);
     if (DEMO_MODE) {
       setMedicines((prev) => {
         const next = { ...prev };
@@ -133,7 +155,7 @@ export function useFirebaseData(uid) {
     }
     await remove(ref(database, userPath(`/medicines/${id}`)));
     await set(ref(database, userPath('/hardware_commands/schedule_update')), true);
-  }, [userPath]);
+  }, [userPath, medicines, setTubeOwner]);
 
   const markAlertRead = useCallback(async (alertId) => {
     if (DEMO_MODE) {
@@ -141,6 +163,30 @@ export function useFirebaseData(uid) {
       return;
     }
     await update(ref(database, userPath(`/alerts/${alertId}`)), { read: true });
+  }, [userPath]);
+
+  // Tell the dispenser a tube was refilled (1–6, or 9 for all tubes). The
+  // firmware resets its saved count to TUBE_CAPACITY and writes the new
+  // count and lastRefilled back under /compartments.
+  const refillTube = useCallback(async (tube) => {
+    if (DEMO_MODE) {
+      setCompartments((prev) => {
+        const next = { ...prev };
+        const tubes = tube === 9 ? [1, 2, 3, 4, 5, 6] : [tube];
+        tubes.forEach((t) => {
+          next[t] = {
+            ...(prev[t] || {}),
+            pillsRemaining: TUBE_CAPACITY,
+            pillsMax: TUBE_CAPACITY,
+            status: prev[t]?.medicineId ? 'OK' : (prev[t]?.status || 'UNASSIGNED'),
+            lastRefilled: Date.now(),
+          };
+        });
+        return next;
+      });
+      return;
+    }
+    await set(ref(database, userPath('/hardware_commands/refill')), tube);
   }, [userPath]);
 
   const pushAIRule = useCallback(async (rule) => {
@@ -167,5 +213,6 @@ export function useFirebaseData(uid) {
     deleteMedicine,
     markAlertRead,
     pushAIRule,
+    refillTube,
   };
 }

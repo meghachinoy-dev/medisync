@@ -15,18 +15,27 @@ void i2c_scan();
 // ─── Initialise 16x2 I2C LCD (probes first; skips safely if absent) ──────────
 void lcd_init();
 
-// ─── Show medicine due alert ──────────────────────────────────────────────────
-// Line 1: "TAKE MEDICINE"
+// Screens name the tube (1-6). Tubes are not tied to days; each holds one medicine.
+
+// ─── Dose due, disc about to turn ─────────────────────────────────────────────
+// Line 1: "Tube 3 Dispensing"
 // Line 2: "<name> <time>"
-void lcd_show_medicine_due(const char* name, const char* time);
+void lcd_show_medicine_due(int tube, const char* name, const char* time);
 
-// ─── Confirm dose taken ───────────────────────────────────────────────────────
-// Line 1: "Dose Dispensed!"
+// ─── Capsule is in the drawer, waiting for the user ───────────────────────────
+// Line 1: "Tube 3: Ready!"
+// Line 2: "Pull the drawer"
+void lcd_show_ready(int tube);
+
+// ─── Capsule collected (IR saw the user at the drawer) ───────────────────────
+// Line 1: "Tube 3 Collected"
 // Line 2: "Thank you :)"
-void lcd_show_taken();
+void lcd_show_taken(int tube);
 
-// ─── Missed dose ──────────────────────────────────────────────────────────────
-void lcd_show_missed(const char* name);
+// ─── Capsule not collected in time ────────────────────────────────────────────
+// Line 1: "Tube 3: Missed"
+// Line 2: "<name>"
+void lcd_show_missed(int tube, const char* name);
 
 // ─── Idle clock screen ────────────────────────────────────────────────────────
 // Line 1: "  MediSync IoT  "
@@ -35,7 +44,7 @@ void lcd_show_idle(const char* timeStr, const char* dateStr);
 
 // ─── Low stock warning ────────────────────────────────────────────────────────
 // Line 1: "LOW STOCK!"
-// Line 2: "Comp<N>: <X> left"
+// Line 2: "Tube <N>: <X> left"
 void lcd_show_low_stock(int compartment, int remaining);
 
 // ─── WiFi connecting status ───────────────────────────────────────────────────

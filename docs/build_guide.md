@@ -22,13 +22,12 @@ designed so you never power a half-wired board and never fry a pin.
 
 ### Parts (from the BOM)
 - NodeMCU ESP8266 (v3 / Amica)
-- DS3231 RTC module (with CR2032 cell)
 - 16×2 I2C LCD (PCF8574 backpack)
 - 6× SG90 servos
-- 1× IR obstacle sensor (LM393)
+- 2× 5 mm LEDs (1 green, 1 red)
 - 1× active buzzer
 - 1× BC547 (or 2N2222) NPN transistor
-- 1× 1kΩ resistor (buzzer base)
+- 3× 1kΩ resistors (buzzer base + one per LED)
 - 1× 10kΩ resistor (D8 pull-down)
 - 1× 100µF electrolytic capacitor (servo rail decoupling)
 
@@ -38,7 +37,7 @@ designed so you never power a half-wired board and never fry a pin.
    be tied together, or nothing works and signals float.
 3. **Never power servos from the NodeMCU.** They pull 250–700 mA each; the onboard
    regulator will brown out and reboot the ESP8266 mid-dispense.
-4. **The I2C bus stays at 3.3V.** LCD and RTC VCC go to NodeMCU **3V3**, not 5V.
+4. **The I2C bus stays at 3.3V.** LCD VCC goes to NodeMCU **3V3**, not 5V.
    ESP8266 GPIOs are *not* 5V-tolerant.
 5. **Servos 4/5/6 use boot-strapping pins (D3/D4/D8).** Their signal wires must be
    **unplugged every time you flash firmware** (see Step 8).
@@ -51,7 +50,7 @@ A breadboard has two rail pairs (top and bottom), each with a `+` and `−` line
 You will run **two different voltages**, so label them clearly:
 
 ```
-TOP rail     (+) = 3.3V   from NodeMCU 3V3    ← LCD, RTC, IR sensor
+TOP rail     (+) = 3.3V   from NodeMCU 3V3    ← LCD
 TOP rail     (−) = GND    common ground
 BOTTOM rail  (+) = 5V     from external supply ← servos only
 BOTTOM rail  (−) = GND    common ground
@@ -72,42 +71,33 @@ Steps:
 
 ---
 
-## 2. Wire the I2C Bus (LCD + RTC)
-
-Both devices share two wires. Do them together.
+## 2. Wire the LCD (I2C)
 
 | From | To | Wire |
 |---|---|---|
-| DS3231 VCC | TOP (+) 3.3V rail | red |
-| DS3231 GND | TOP (−) GND rail | black |
-| DS3231 SDA | NodeMCU **D2 (GPIO4)** | — |
-| DS3231 SCL | NodeMCU **D1 (GPIO5)** | — |
 | LCD VCC | TOP (+) 3.3V rail | red |
 | LCD GND | TOP (−) GND rail | black |
 | LCD SDA | NodeMCU **D2 (GPIO4)** | — |
 | LCD SCL | NodeMCU **D1 (GPIO5)** | — |
 
-SDA and SCL are a *bus* — both modules land on the same two NodeMCU pins. Use the
-breadboard rows to fan out: run D2 to an empty column, then two jumpers from that
-column to each module's SDA (same for D1/SCL).
+> The PCF8574 backpack has its own I2C pull-ups, so no extra resistors are needed.
+> LCD address is usually `0x27` (sometimes `0x3F`).
 
-> The DS3231 module has its own on-board pull-ups, which is enough for the bus.
-> LCD address is usually `0x27` (sometimes `0x3F`), RTC is `0x68`.
+> **No RTC and no IR sensor in this build.** The NodeMCU gets the time over WiFi
+> (NTP), and A0 is left unconnected.
 
 ---
 
-## 3. Wire the IR Sensor (Compartment 1)
+## 3. Wire the Two LEDs
 
-Only compartment 1 gets a sensor — the ESP8266 has a single analog pin.
+**Indicator LEDs** (front panel, next to the LCD), each with a 1 kΩ resistor:
 
 | From | To |
 |---|---|
-| IR VCC | TOP (+) 3.3V rail |
-| IR GND | TOP (−) GND rail |
-| IR OUT | NodeMCU **A0** |
+| NodeMCU **RX** (GPIO3) → 1 kΩ → **green** LED long leg | short leg → GND rail |
+| NodeMCU **SD3** (GPIO10) → 1 kΩ → **red** LED long leg | short leg → GND rail |
 
-The LM393 output swings near 0 or ~1023; the firmware threshold is 512. You'll tune
-the little pot on the module later so an interrupted beam reads low.
+Green blinks after a capsule drops. Red is on when a tube is empty or WiFi is down.
 
 ---
 
@@ -183,18 +173,20 @@ Every usable pin is now allocated. Verify against this:
 | Pin | GPIO | Used by |
 |---|---|---|
 | D0 | 16 | Buzzer (via transistor) |
-| D1 | 5 | I2C SCL (LCD + RTC) |
-| D2 | 4 | I2C SDA (LCD + RTC) |
+| D1 | 5 | I2C SCL (LCD) |
+| D2 | 4 | I2C SDA (LCD) |
 | D3 | 0 | Servo 4 |
 | D4 | 2 | Servo 5 |
 | D5 | 14 | Servo 1 |
 | D6 | 12 | Servo 2 |
 | D7 | 13 | Servo 3 |
 | D8 | 15 | Servo 6 (+ 10kΩ pull-down) |
-| A0 | ADC0 | IR sensor (comp 1) |
+| A0 | ADC0 | Not connected |
+| RX | 3 | Green LED (via 1 kΩ) |
+| SD3 | 10 | Red LED (via 1 kΩ) |
 
 Walk each row with your finger on the actual wire. Then check:
-- [ ] LCD & RTC VCC on the **3.3V** rail (not 5V)
+- [ ] LCD VCC on the **3.3V** rail (not 5V)
 - [ ] All 6 servo VCC on the **5V** rail
 - [ ] TOP GND and BOTTOM GND rails jumpered together
 - [ ] 100µF cap polarity correct on 5V rail
@@ -213,7 +205,8 @@ Walk each row with your finger on the actual wire. Then check:
    Part 2, Step 5 of [`setup_guide.md`](setup_guide.md)). Firebase host/auth are
    already set.
 4. In Arduino IDE: Board = "NodeMCU 1.0 (ESP-12E Module)", correct COM port,
-   Upload speed 115200. Install the libraries in
+   Upload speed 115200, **Flash Mode = DIO** (the default; the red LED's GPIO10
+   only works in DIO). Install the libraries in
    [`libraries_required.txt`](../firmware/libraries_required.txt).
 5. Upload `medisync_firmware.ino`. Watch for "Done uploading".
 6. **Reconnect the servo 4/5/6 signal wires** after the flash completes.
@@ -231,7 +224,10 @@ Walk each row with your finger on the actual wire. Then check:
 3. The LCD backlight should glow. If it's blank/faint, turn the blue **contrast
    pot** on the LCD backpack until characters appear.
 4. Open the Arduino **Serial Monitor at 115200**. You should see boot logs:
-   servo init count, RTC found, WiFi connecting, Firebase connected.
+   saved disc sides and capsule counts, servo init count, "DS3231 not found …
+   will use NTP" (expected: there is no RTC), WiFi connecting, NTP time synced,
+   Firebase connected. (The board's RX pin drives the green LED, so
+   the monitor only receives, which is all you need.)
 
 ---
 
@@ -240,19 +236,24 @@ Walk each row with your finger on the actual wire. Then check:
 Run these checks before trusting a real dose:
 
 1. **I2C scan** — flash the scanner sketch from `circuit_diagram.md` §I2C. Expect
-   `0x27` (LCD) and `0x68` (RTC). Missing one = recheck Step 2 wiring/address.
-2. **RTC time** — confirm the serial log prints the correct current time. If it's
-   wrong or 2000-01-01, the CR2032 is dead or absent.
-3. **Servo sweep** — the firmware runs a startup test sweep, or use the minimal
-   sketch in [`setup_guide.md`](setup_guide.md) Step 3, changing the pin per servo
-   (14,12,13,0,2,15). Each should open and close once.
-4. **IR sensor** — pass your hand under compartment 1's sensor; the serial log's A0
-   reading should cross the 512 threshold. Adjust the module pot if it doesn't.
+   `0x27` (LCD). Missing = recheck Step 2 wiring/address.
+2. **Time** — confirm the serial log prints `[NTP] Time synced (IST)` with the
+   correct time. If not, check the WiFi details in `config.h`. Without WiFi
+   there is no clock, so scheduled doses can't fire.
+3. **Servos and discs** — with the discs **off**, each servo should hold still at
+   boot (they start at their saved side, 0° on a fresh board). Fit each disc with
+   a pocket under its tube (see [`mechanism.md`](mechanism.md)). Then load
+   **dummy capsules** and use the app's force-dispense or a dose 1 minute ahead:
+   each dose should swing that disc 180° and drop **exactly one** capsule.
+   ⚠️ Don't run a 0→180→0 sweep sketch with discs and capsules fitted: the
+   return trip drops a second capsule.
+4. **LEDs** — after a test dose the green LED blinks. Empty a tube's count (or
+   unplug WiFi) and the red LED should light.
 5. **Buzzer** — trigger a test dose (or set a dose 1 minute ahead in the app);
    you should hear 3 short beeps.
 6. **End-to-end** — set a real scheduled dose from the web app, wait for the match
-   window, and confirm: buzzer → LCD message → servo opens → dose logged to Firebase
-   → appears on the dashboard.
+   window, and confirm: buzzer → `Tube N Dispensing` → disc swings, one capsule in
+   the drawer → green LED → dose logged in Firebase → appears on the dashboard.
 
 ---
 
@@ -262,11 +263,13 @@ Run these checks before trusting a real dose:
 |---|---|
 | NodeMCU won't accept upload / boot-loops | Servo 4/5/6 signal still connected, or D8 pull-down missing |
 | LCD blank or garbled | Wrong I2C address (try 0x3F); contrast pot; VCC on wrong rail |
-| RTC not found / wrong time | Dead CR2032; SDA/SCL swapped; not on 3.3V |
+| Wrong time / doses never fire | WiFi not connected, so NTP never synced; check `config.h` WiFi details |
 | Servo twitches / NodeMCU reboots on dispense | Servos on NodeMCU power instead of external 5V; missing 100µF cap |
 | Everything dead / random | Grounds not tied together (rule #2) |
 | Buzzer silent | Transistor pinout reversed; base resistor missing |
-| IR never triggers / always triggers | Module pot needs tuning; check `IR_PILL_THRESHOLD` |
+| Two capsules drop at once | Disc refitted on the wrong side, or a test sketch swung it out and back. See "Calibrating the swing" in [`mechanism.md`](mechanism.md) |
+| Disc stops short of the drop hole | Tune `DISC_ANGLE_B` / `SERVO_MAX_US` in `config.h` |
+| Board crashes when the red LED turns on | Flash Mode is QIO; set it to DIO, or set `LED_RED_PIN` to -1 |
 
 More troubleshooting in [`setup_guide.md`](setup_guide.md) §Troubleshooting.
 
@@ -277,9 +280,9 @@ More troubleshooting in [`setup_guide.md`](setup_guide.md) §Troubleshooting.
 ```
 Power rails (2 voltages, common GND, cap)
         │
-   I2C bus (LCD + RTC on 3.3V)
+   LCD on I2C (3.3V)
         │
-   IR sensor (A0)
+   LEDs (RX, SD3)
         │
    Buzzer transistor circuit (D0)
         │

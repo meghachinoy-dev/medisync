@@ -82,9 +82,9 @@ export default function Schedule({ medicines }) {
             {[
               ['Medicine', selected.slot.medicine.name],
               ['Dosage', selected.slot.medicine.dosage],
-              ['Form', selected.slot.medicine.form],
+              ['Capsule', selected.slot.medicine.capsuleDiameterMm ? `${selected.slot.medicine.capsuleDiameterMm} × ${selected.slot.medicine.capsuleLengthMm} mm` : 'Capsule'],
               ['Scheduled Time', selected.slot.time],
-              ['Compartment', `#${selected.slot.medicine.compartmentNumber}`],
+              ['Tube', `Tube ${selected.slot.medicine.compartmentNumber}`],
               ['Color', selected.slot.medicine.colorHex],
             ].map(([label, val]) => (
               <div
@@ -112,7 +112,7 @@ export default function Schedule({ medicines }) {
                 <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid #e5e7eb', color: '#6b7280' }}>Dosage</th>
                 <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid #e5e7eb', color: '#6b7280' }}>Times</th>
                 <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid #e5e7eb', color: '#6b7280' }}>Days</th>
-                <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid #e5e7eb', color: '#6b7280' }}>Compartment</th>
+                <th style={{ padding: '10px 12px', textAlign: 'left', borderBottom: '2px solid #e5e7eb', color: '#6b7280' }}>Tube</th>
               </tr>
             </thead>
             <tbody>

@@ -1,3 +1,6 @@
+import { useState } from 'react';
+import { TUBE_CAPACITY, CAPSULE_SIZE, tubeLabel } from '../utils/device';
+
 function SignalBar({ dbm }) {
   if (!dbm) return <span style={{ color: '#9ca3af' }}>—</span>;
   const strength = dbm >= -50 ? 100 : dbm >= -60 ? 75 : dbm >= -70 ? 50 : 25;
@@ -35,7 +38,8 @@ function BatteryBar({ percent }) {
   );
 }
 
-function CompartmentCard({ num, compartment, medicines }) {
+function CompartmentCard({ num, compartment, medicines, onRefill }) {
+  const [refilling, setRefilling] = useState(false);
   const med = compartment.medicineId ? medicines[compartment.medicineId] : null;
   const fillPct = compartment.pillsMax > 0
     ? Math.round((compartment.pillsRemaining / compartment.pillsMax) * 100)
@@ -58,7 +62,7 @@ function CompartmentCard({ num, compartment, medicines }) {
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 8 }}>
         <span style={{ fontSize: 11, fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase' }}>
-          Compartment {num}
+          {tubeLabel(num)}
         </span>
         <span style={{
           fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 20,
@@ -74,7 +78,7 @@ function CompartmentCard({ num, compartment, medicines }) {
             <div style={{ width: 12, height: 12, borderRadius: '50%', background: med.colorHex }} />
             <span style={{ fontWeight: 600, fontSize: 14 }}>{med.name}</span>
           </div>
-          <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 8 }}>{med.dosage} · {med.form}</div>
+          <div style={{ fontSize: 11, color: '#6b7280', marginBottom: 8 }}>{med.dosage} · capsule</div>
         </>
       ) : (
         <div style={{ fontWeight: 500, fontSize: 13, color: '#9ca3af', marginBottom: 12 }}>Unassigned</div>
@@ -88,7 +92,7 @@ function CompartmentCard({ num, compartment, medicines }) {
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, color: '#6b7280' }}>
-        <span>{compartment.pillsRemaining} / {compartment.pillsMax} pills</span>
+        <span>{compartment.pillsRemaining} / {compartment.pillsMax} capsules</span>
         <span style={{ fontWeight: 600, color: fillColor }}>{fillPct}%</span>
       </div>
 
@@ -97,18 +101,33 @@ function CompartmentCard({ num, compartment, medicines }) {
           Refilled: {new Date(compartment.lastRefilled).toLocaleDateString('en-IN')}
         </div>
       )}
+
+      {onRefill && (
+        <button
+          className="btn btn-secondary"
+          style={{ marginTop: 10, width: '100%', fontSize: 12, padding: '6px 10px' }}
+          disabled={refilling}
+          onClick={async () => {
+            if (!window.confirm(`Mark ${tubeLabel(num)} as refilled with ${TUBE_CAPACITY} capsules?`)) return;
+            setRefilling(true);
+            try { await onRefill(num); } finally { setRefilling(false); }
+          }}
+        >
+          {refilling ? 'Sending…' : `Refilled (${TUBE_CAPACITY})`}
+        </button>
+      )}
     </div>
   );
 }
 
-export default function HardwareMonitor({ hardwareStatus, compartments, medicines, isDemo }) {
+export default function HardwareMonitor({ hardwareStatus, compartments, medicines, isDemo, onRefill }) {
   const hw = hardwareStatus || {};
 
   return (
     <div>
       <div className="page-header">
         <h2>Hardware Monitor</h2>
-        <p>Real-time NodeMCU device status and compartment levels</p>
+        <p>Real-time NodeMCU device status and capsule levels in the six tubes</p>
       </div>
 
       {/* Device overview */}
@@ -175,14 +194,19 @@ export default function HardwareMonitor({ hardwareStatus, compartments, medicine
 
       {/* Compartments */}
       <div className="card">
-        <div className="card-title">📦 Compartment Status</div>
+        <div className="card-title">📦 Tube Status</div>
+        <p style={{ fontSize: 12, color: '#6b7280', margin: '0 0 12px' }}>
+          Each tube holds {TUBE_CAPACITY} capsules ({CAPSULE_SIZE}). Each dose turns the tube's disc and drops
+          one capsule into the drawer. After refilling a tube, press its Refilled button so the count resets.
+        </p>
         <div className="compartment-grid">
           {[1, 2, 3, 4, 5, 6].map((num) => (
             <CompartmentCard
               key={num}
               num={num}
-              compartment={compartments[num] || { status: 'UNASSIGNED', pillsRemaining: 0, pillsMax: 30 }}
+              compartment={{ pillsMax: TUBE_CAPACITY, ...(compartments[num] || { status: 'UNASSIGNED', pillsRemaining: 0 }) }}
               medicines={medicines}
+              onRefill={onRefill}
             />
           ))}
         </div>

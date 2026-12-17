@@ -31,7 +31,9 @@ Stores all medicine configurations. Written by the React app; read by both app a
 | `name` | string | Medicine display name |
 | `dosage` | string | Strength e.g. "500mg" |
 | `form` | string | tablet / capsule / syrup / injection / drops |
-| `compartmentNumber` | number | 1–6 |
+| `compartmentNumber` | number | Tube 1–6. One medicine per tube; tubes are not tied to days |
+| `form` | string | Always `"capsule"`: the dispenser only handles capsules |
+| `capsuleDiameterMm` / `capsuleLengthMm` | number | Capsule size, checked against the tube and disc pocket (reference 7.5 × 20.9) |
 | `colorHex` | string | Hex color for UI display |
 | `scheduleDays` | array\<number\> | 0=Sun, 1=Mon … 6=Sat |
 | `doseTimes` | array\<string\> | "HH:MM" format (24h) |
@@ -50,11 +52,12 @@ Written by NodeMCU after each dispense attempt; read by app for analytics.
     "hw_1714550400": {
       "medicineId": "med001",
       "scheduledTime": "08:00",
-      "actualTime": "08:00",
+      "actualTime": "08:04",
+      "compartment": 1,
       "status": "taken",
       "dispensedByHardware": true,
       "confirmedByIR": true,
-      "pillsRemaining": 23,
+      "pillsRemaining": 5,
       "timestamp": 1714550400000
     }
   }
@@ -65,11 +68,12 @@ Written by NodeMCU after each dispense attempt; read by app for analytics.
 |---|---|---|
 | `medicineId` | string | Reference to `/medicines/{id}` |
 | `scheduledTime` | string | Original scheduled "HH:MM" |
-| `actualTime` | string | When actually dispensed (null if missed) |
+| `actualTime` | string | Hardware logs: "HH:MM" the capsule dropped into the drawer (equals `scheduledTime` if missed) |
+| `compartment` | number | Tube the capsule came from (hardware logs) |
 | `status` | string | taken / missed / pending / upcoming |
 | `dispensedByHardware` | boolean | NodeMCU triggered |
-| `confirmedByIR` | boolean | IR sensor detected pill exit |
-| `pillsRemaining` | number | Count after this dispense |
+| `confirmedByIR` | boolean | Front-panel IR saw the user collect the capsule. Always false in this build (no IR sensor; `IR_ENABLED 0`) |
+| `pillsRemaining` | number | Capsules left in the tube after this dispense |
 | `timestamp` | number | Unix epoch ms |
 
 ---
@@ -87,7 +91,7 @@ Written by NodeMCU every 60 seconds. Read by app for Hardware Monitor page.
   "wifiSSID": "HomeNetwork",
   "wifiStrength": -62,
   "lastDispenseTime": 1714546800000,
-  "firmwareVersion": "2.1.4"
+  "firmwareVersion": "3.0.0-disc"
 }
 ```
 
@@ -108,8 +112,8 @@ Written by NodeMCU every 10 minutes. Read by app for pill count display.
 {
   "1": {
     "medicineId": "med001",
-    "pillsRemaining": 24,
-    "pillsMax": 30,
+    "pillsRemaining": 6,
+    "pillsMax": 7,
     "lastRefilled": 1714204800000,
     "status": "OK"
   }
@@ -118,8 +122,10 @@ Written by NodeMCU every 10 minutes. Read by app for pill count display.
 
 | Field | Type | Description |
 |---|---|---|
-| `pillsRemaining` | number | Estimated remaining (decremented per dispense) |
-| `pillsMax` | number | Capacity when full (default: 30) |
+| `pillsRemaining` | number | Estimated capsules left (one off per disc swing; the device keeps it in flash) |
+| `pillsMax` | number | Tube capacity: 7 (6 in the tube + 1 in the disc pocket) |
+| `medicineId` | string \| null | Medicine assigned to this tube (written by the app; null when free) |
+| `medicineName` | string | Name of the last medicine assigned, kept after it is deleted so the app can warn about leftover capsules |
 | `status` | string | OK / LOW (≤5) / EMPTY (0) / UNASSIGNED |
 
 ---
@@ -133,7 +139,7 @@ Written by app (AI engine) when patterns are detected. Read for Notification Pan
   "alert001": {
     "type": "LOW_STOCK",
     "severity": "warning",
-    "message": "Amlodipine in compartment 2 has only 4 pills remaining.",
+    "message": "Amlodipine in tube 2 has only 2 capsules remaining.",
     "medicineId": "med002",
     "compartment": 2,
     "createdAt": 1714550400000,
@@ -187,6 +193,7 @@ Written by app; polled by NodeMCU to receive remote commands.
 {
   "schedule_update": false,
   "force_dispense": 0,
+  "refill": 0,
   "led_test": false,
   "lcd_message": ""
 }
@@ -195,8 +202,9 @@ Written by app; polled by NodeMCU to receive remote commands.
 | Field | Type | Description |
 |---|---|---|
 | `schedule_update` | boolean | App sets true → NodeMCU reloads schedule, resets to false |
-| `force_dispense` | number | 1–6 = compartment to dispense immediately; 0 = none |
-| `led_test` | boolean | Triggers servo test sweep |
+| `force_dispense` | number | 1–6 = tube to dispense one capsule from now; 0 = none |
+| `refill` | number | 1–6 = that tube was refilled, 9 = all tubes; the device resets the count to 7, writes `pillsRemaining`/`pillsMax`/`lastRefilled`, and clears this to 0 |
+| `led_test` | boolean | Reserved (not read by firmware v3) |
 | `lcd_message` | string | Override text shown on LCD (max 32 chars) |
 
 ---

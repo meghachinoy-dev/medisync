@@ -28,9 +28,10 @@ bool firebase_check_schedule_update_flag();
 void firebase_clear_schedule_update_flag();
 
 // ─── Dose logs ───────────────────────────────────────────────────────────────
+// actualTime is "HH:MM" when the capsule was collected (use scheduledTime if not).
 void firebase_log_dose(int compartment, const char* medicineId,
-                       const char* scheduledTime, const char* status,
-                       bool irConfirmed, int pillsRemaining);
+                       const char* scheduledTime, const char* actualTime,
+                       const char* status, bool irConfirmed, int pillsRemaining);
 
 // ─── Hardware status ─────────────────────────────────────────────────────────
 void firebase_write_status(bool online, int batteryPct, int wifiRSSI,
@@ -38,12 +39,15 @@ void firebase_write_status(bool online, int batteryPct, int wifiRSSI,
 
 // ─── Compartments ────────────────────────────────────────────────────────────
 void firebase_write_compartment(int num, int pillsRemaining, const char* status);
+void firebase_mark_refilled(int num);   // pillsMax + lastRefilled, after a refill
 
 // ─── AI rules ────────────────────────────────────────────────────────────────
 int firebase_load_ai_shifts(const char* medicineId);  // returns shiftMinutes for a medicine
 
 // ─── Hardware commands ────────────────────────────────────────────────────────
 bool firebase_check_force_dispense(int* compartmentOut);
+// Refill command written by the app: 1–6 = that tube, 9 = all tubes.
+bool firebase_check_refill(int* tubeOut);
 String firebase_get_lcd_message();
 
 extern FirebaseData fbData;

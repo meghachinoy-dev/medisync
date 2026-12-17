@@ -91,7 +91,7 @@ export default function Dashboard({ todaySchedule, doseLogs, medicines, hardware
                   <div className="timeline-info">
                     <div className="timeline-name">{slot.medicine.name}</div>
                     <div className="timeline-meta">
-                      {slot.medicine.dosage} · Compartment {slot.compartmentNumber}
+                      {slot.medicine.dosage} · Tube {slot.compartmentNumber}
                       {slot.isAdapted && (
                         <span style={{ color: '#7c3aed', marginLeft: 4 }}>
                           (adapted from {slot.scheduledTime})

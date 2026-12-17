@@ -19,7 +19,7 @@ function AlertItem({ alert, onMarkRead }) {
               ✓ Caregiver notified
             </span>
           )}
-          {alert.compartment && <span>Compartment {alert.compartment}</span>}
+          {alert.compartment && <span>Tube {alert.compartment}</span>}
         </div>
       </div>
       {!alert.read && (

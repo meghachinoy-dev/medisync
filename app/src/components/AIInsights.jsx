@@ -2,7 +2,7 @@ const TYPE_META = {
   CONSECUTIVE_MISS: { label: 'Consecutive Miss Pattern', icon: '🔴', color: '#ef4444' },
   DAY_OF_WEEK: { label: 'Day-of-Week Pattern', icon: '📅', color: '#f59e0b' },
   LOW_STOCK: { label: 'Low Stock Alert', icon: '⚠️', color: '#f59e0b' },
-  EMPTY_COMPARTMENT: { label: 'Empty Compartment', icon: '🚨', color: '#ef4444' },
+  EMPTY_COMPARTMENT: { label: 'Empty Tube', icon: '🚨', color: '#ef4444' },
   COMPLIANCE_THRESHOLD: { label: 'Compliance Below Threshold', icon: '📉', color: '#ef4444' },
   EARLY_TAKE_PATTERN: { label: 'Early-Take Pattern', icon: '⏰', color: '#3b82f6' },
   INTERACTION_WINDOW: { label: 'Interaction Window', icon: '💡', color: '#8b5cf6' },
@@ -170,7 +170,7 @@ export default function AIInsights({ insights, adaptiveRules, aiRules }) {
               {[
                 ['Consecutive Miss', 'Detects when the same dose is missed 3+ days in a row → shifts reminder earlier'],
                 ['Day-of-Week', 'Finds days where miss rate ≥ 65% → adds secondary alarm 30 min earlier'],
-                ['Low Stock', 'Alerts caregiver when pills ≤ 5 → triggers refill notification'],
+                ['Low Stock', 'Alerts caregiver when a tube has ≤ 2 capsules left → triggers refill notification'],
                 ['Compliance Drop', '7-day compliance < 70% → escalates to doctor notification'],
                 ['Early Take', 'Medicine taken consistently early → suggests moving schedule forward'],
                 ['Interaction Window', 'Two medicines within 15 min → recommends staggering'],

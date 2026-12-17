@@ -1,25 +1,73 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  tubeLabel, checkCapsuleFit, rankTubes, REFERENCE_CAPSULE, TUBE_CAPACITY, NUM_TUBES,
+} from '../utils/device';
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const FORMS = ['tablet', 'capsule', 'syrup', 'injection', 'drops'];
 const COLORS = ['#3b82f6', '#ef4444', '#f59e0b', '#10b981', '#8b5cf6', '#ec4899', '#f97316', '#06b6d4'];
 
 const EMPTY_FORM = {
   name: '',
   dosage: '',
-  form: 'tablet',
-  compartmentNumber: 1,
+  form: 'capsule', // the dispenser only handles capsules
+  capsuleDiameterMm: REFERENCE_CAPSULE.diameter,
+  capsuleLengthMm: REFERENCE_CAPSULE.length,
+  compartmentNumber: null,
   colorHex: '#3b82f6',
   scheduleDays: [0, 1, 2, 3, 4, 5, 6],
   doseTimes: ['08:00'],
   active: true,
 };
 
-function MedicineForm({ initial, onSave, onCancel, usedCompartments }) {
-  const [form, setForm] = useState(initial || EMPTY_FORM);
+const FIT_STYLE = {
+  ok: { background: 'var(--green-light)', color: 'var(--green)', icon: '✓' },
+  borderline: { background: 'var(--yellow-light)', color: 'var(--yellow)', icon: '!' },
+  no: { background: 'var(--red-light)', color: 'var(--red)', icon: '✕' },
+  invalid: { background: 'var(--gray-100, #f3f4f6)', color: 'var(--gray-500, #6b7280)', icon: '·' },
+};
+
+function Note({ level, children }) {
+  const st = FIT_STYLE[level] || FIT_STYLE.invalid;
+  return (
+    <div style={{ marginTop: 6, padding: '6px 10px', borderRadius: 8, fontSize: 12, background: st.background, color: st.color }}>
+      <strong style={{ marginRight: 6 }}>{st.icon}</strong>{children}
+    </div>
+  );
+}
+
+function MedicineForm({ initial, editingId, onSave, onCancel, medicines, compartments }) {
+  const [form, setForm] = useState(() => ({
+    ...EMPTY_FORM,
+    ...(initial || {}),
+    form: 'capsule',
+    capsuleDiameterMm: initial?.capsuleDiameterMm ?? REFERENCE_CAPSULE.diameter,
+    capsuleLengthMm: initial?.capsuleLengthMm ?? REFERENCE_CAPSULE.length,
+  }));
+  const [tubeTouched, setTubeTouched] = useState(Boolean(initial));
   const [newTime, setNewTime] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
+
+  const fit = checkCapsuleFit(form.capsuleDiameterMm, form.capsuleLengthMm);
+  const { tubes, best } = useMemo(
+    () => rankTubes({ medicines, compartments, editingId }),
+    [medicines, compartments, editingId],
+  );
+  const chosen = tubes.find((t) => t.n === form.compartmentNumber) || null;
+
+  // Follow the recommendation until the user picks a tube themselves.
+  useEffect(() => {
+    if (!tubeTouched && best && form.compartmentNumber !== best.n) {
+      setForm((f) => ({ ...f, compartmentNumber: best.n }));
+    }
+  }, [best, tubeTouched, form.compartmentNumber]);
+
+  const blockReason =
+    fit.level === 'no' || fit.level === 'invalid' ? 'The capsule size doesn\'t fit the dispenser.'
+      : !best && !chosen?.available ? `All ${NUM_TUBES} tubes are in use. Delete a medicine to free one.`
+        : !chosen ? 'Choose a tube.'
+          : !chosen.available ? `${tubeLabel(chosen.n)} is already in use.`
+            : null;
 
   const toggleDay = (idx) => {
     setForm((f) => ({
@@ -42,11 +90,16 @@ function MedicineForm({ initial, onSave, onCancel, usedCompartments }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.name || form.doseTimes.length === 0 || form.scheduleDays.length === 0) return;
+    if (!form.name || form.doseTimes.length === 0 || form.scheduleDays.length === 0 || blockReason) return;
     setSaving(true);
     setSaveError(null);
     try {
-      await onSave(form);
+      await onSave({
+        ...form,
+        form: 'capsule',
+        capsuleDiameterMm: Number(form.capsuleDiameterMm),
+        capsuleLengthMm: Number(form.capsuleLengthMm),
+      });
     } catch (err) {
       setSaveError(err?.message || 'Failed to save. Check your connection and try again.');
     } finally {
@@ -79,35 +132,55 @@ function MedicineForm({ initial, onSave, onCancel, usedCompartments }) {
         </div>
       </div>
 
-      <div className="grid-2">
-        <div className="form-group">
-          <label className="form-label">Dosage Form</label>
-          <select
-            className="form-select"
-            value={form.form}
-            onChange={(e) => setForm((f) => ({ ...f, form: e.target.value }))}
-          >
-            {FORMS.map((f) => (
-              <option key={f} value={f}>
-                {f.charAt(0).toUpperCase() + f.slice(1)}
-              </option>
-            ))}
-          </select>
+      <div className="form-group">
+        <label className="form-label">Capsule Size (mm)</label>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <input
+            type="number" step="0.1" min="0" className="form-input" style={{ flex: 1 }}
+            aria-label="Capsule diameter in mm"
+            value={form.capsuleDiameterMm}
+            onChange={(e) => setForm((f) => ({ ...f, capsuleDiameterMm: e.target.value }))}
+          />
+          <span style={{ color: 'var(--gray-400, #9ca3af)' }}>Ø ×</span>
+          <input
+            type="number" step="0.1" min="0" className="form-input" style={{ flex: 1 }}
+            aria-label="Capsule length in mm"
+            value={form.capsuleLengthMm}
+            onChange={(e) => setForm((f) => ({ ...f, capsuleLengthMm: e.target.value }))}
+          />
+          <span style={{ color: 'var(--gray-400, #9ca3af)' }}>long</span>
         </div>
-        <div className="form-group">
-          <label className="form-label">Compartment (1–6)</label>
-          <select
-            className="form-select"
-            value={form.compartmentNumber}
-            onChange={(e) => setForm((f) => ({ ...f, compartmentNumber: Number(e.target.value) }))}
+        <Note level={fit.level}>{fit.message}</Note>
+      </div>
+
+      <div className="form-group">
+        <label className="form-label">Tube</label>
+        <select
+          className="form-select"
+          value={form.compartmentNumber ?? ''}
+          onChange={(e) => { setTubeTouched(true); setForm((f) => ({ ...f, compartmentNumber: Number(e.target.value) })); }}
+        >
+          {form.compartmentNumber == null && <option value="" disabled>No free tube</option>}
+          {tubes.map((t) => (
+            <option key={t.n} value={t.n} disabled={!t.available}>
+              {tubeLabel(t.n)}{best && t.n === best.n ? ' (recommended)' : ''}: {t.reason}
+            </option>
+          ))}
+        </select>
+        {chosen && (
+          <Note level={!chosen.available ? 'no' : chosen.score === 1 ? 'borderline' : 'ok'}>
+            {best && chosen.n === best.n ? 'Recommended. ' : ''}{tubeLabel(chosen.n)}: {chosen.reason}.
+            {chosen.available && !editingId && ` After saving, fill it with up to ${TUBE_CAPACITY} capsules and press Refilled in Hardware Monitor.`}
+          </Note>
+        )}
+        {best && chosen && chosen.available && chosen.n !== best.n && (
+          <button
+            type="button" className="btn btn-secondary btn-sm" style={{ marginTop: 6 }}
+            onClick={() => setForm((f) => ({ ...f, compartmentNumber: best.n }))}
           >
-            {[1, 2, 3, 4, 5, 6].map((n) => (
-              <option key={n} value={n} disabled={usedCompartments.includes(n) && form.compartmentNumber !== n}>
-                Compartment {n} {usedCompartments.includes(n) && form.compartmentNumber !== n ? '(in use)' : ''}
-              </option>
-            ))}
-          </select>
-        </div>
+            Use recommended: {tubeLabel(best.n)}
+          </button>
+        )}
       </div>
 
       <div className="form-group">
@@ -166,6 +239,10 @@ function MedicineForm({ initial, onSave, onCancel, usedCompartments }) {
         </div>
       </div>
 
+      {blockReason && (
+        <div className="error-state" role="alert" style={{ marginBottom: 12 }}>{blockReason}</div>
+      )}
+
       {saveError && (
         <div className="error-state" role="alert" style={{ marginBottom: 12 }}>
           Couldn't save: {saveError}
@@ -173,7 +250,7 @@ function MedicineForm({ initial, onSave, onCancel, usedCompartments }) {
       )}
 
       <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
-        <button type="submit" className="btn btn-primary" disabled={saving}>
+        <button type="submit" className="btn btn-primary" disabled={saving || Boolean(blockReason)}>
           {saving ? 'Saving…' : '💾 Save Medicine'}
         </button>
         <button type="button" className="btn btn-secondary" onClick={onCancel}>
@@ -184,12 +261,12 @@ function MedicineForm({ initial, onSave, onCancel, usedCompartments }) {
   );
 }
 
-export default function MedicineManager({ medicines, addMedicine, updateMedicine, deleteMedicine }) {
+export default function MedicineManager({ medicines, compartments = {}, addMedicine, updateMedicine, deleteMedicine }) {
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState(null);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
 
-  const usedCompartments = Object.values(medicines).map((m) => m.compartmentNumber);
+  const medCount = Object.keys(medicines).length;
 
   const handleSave = async (form) => {
     if (editId) {
@@ -218,11 +295,13 @@ export default function MedicineManager({ medicines, addMedicine, updateMedicine
       <div className="page-header" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between' }}>
         <div>
           <h2>Medicine Manager</h2>
-          <p>Add, edit, or remove medicines and assign compartments</p>
+          <p>Up to {NUM_TUBES} capsule medicines, one per tube. Each dose drops one capsule. The app recommends a tube for each new medicine.</p>
         </div>
         <button
           className="btn btn-primary"
           onClick={() => { setShowForm(true); setEditId(null); }}
+          disabled={medCount >= NUM_TUBES}
+          title={medCount >= NUM_TUBES ? `All ${NUM_TUBES} tubes are in use` : undefined}
         >
           + Add Medicine
         </button>
@@ -234,16 +313,19 @@ export default function MedicineManager({ medicines, addMedicine, updateMedicine
             {editId ? '✏️ Edit Medicine' : '➕ Add New Medicine'}
           </div>
           <MedicineForm
+            key={editId || 'new'}
             initial={editId ? medicines[editId] : null}
+            editingId={editId}
+            medicines={medicines}
+            compartments={compartments}
             onSave={handleSave}
             onCancel={() => { setShowForm(false); setEditId(null); }}
-            usedCompartments={usedCompartments}
           />
         </div>
       )}
 
       <div className="card">
-        <div className="card-title">💊 Current Medicines ({medList.length})</div>
+        <div className="card-title">💊 Current Medicines ({medList.length} of {NUM_TUBES} tubes)</div>
         {medList.length === 0 ? (
           <div className="empty-state">
             No medicines added yet. Click "Add Medicine" to get started.
@@ -256,7 +338,7 @@ export default function MedicineManager({ medicines, addMedicine, updateMedicine
                 <div className="med-info">
                   <div className="med-name">{med.name}</div>
                   <div className="med-detail">
-                    {med.dosage} · {med.form} · Compartment {med.compartmentNumber}
+                    {med.dosage} · capsule{med.capsuleDiameterMm ? ` ${med.capsuleDiameterMm}×${med.capsuleLengthMm} mm` : ''} · {tubeLabel(med.compartmentNumber)}
                     {' · '}
                     {med.doseTimes.join(', ')}
                     {' · '}
